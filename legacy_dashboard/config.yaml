@@ -2,7 +2,7 @@ name: Legacy Dashboard
 version: "0.2.4"
 slug: legacy_dashboard
 description: Serves Home Assistant dashboards as plain HTML for old tablets (iOS 9+, Android 4.4+)
-url: https://github.com/balexandre/ha-old-tablet-dashboard-support
+url: https://github.com/balexandre/ha-legacy-dashboard
 arch:
   - amd64
   - aarch64

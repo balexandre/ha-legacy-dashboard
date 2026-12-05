@@ -444,7 +444,7 @@ TOUR = {"title": "All cards", "path": "cards", "icon": "mdi:view-dashboard-varia
             "scene.relax", "script.good_morning", "select.robot_vacuum_suction", "lock.front_door",
             {"type": "divider"},
             {"type": "weblink", "name": "Project on GitHub",
-             "url": "https://github.com/balexandre/ha-old-tablet-dashboard-support", "icon": "mdi:github"},
+             "url": "https://github.com/balexandre/ha-legacy-dashboard", "icon": "mdi:github"},
         ]},
         {"type": "glance", "title": "Glance", "columns": 4, "entities": [
             "light.kitchen", "light.living_room", "binary_sensor.front_door", "binary_sensor.hallway_motion",

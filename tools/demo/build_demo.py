@@ -31,7 +31,7 @@ import render  # noqa: E402
 import server  # noqa: E402
 
 DASH = "demo"
-REPO = "https://github.com/balexandre/ha-old-tablet-dashboard-support"
+REPO = "https://github.com/balexandre/ha-legacy-dashboard"
 
 
 class DemoHass(server.Hass):

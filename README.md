@@ -92,7 +92,7 @@ the home screen and keep the screen on while charging (Developer options →
 
 | Card | Notes |
 | --- | --- |
-| `tile`, `button`, `entity`, `sensor` | Tapping toggles lights, switches, fans and so on, or runs the card's `tap_action`. Tile `color` tints the icon, border and background |
+| `tile`, `button`, `entity`, `sensor` | Tapping toggles switches, fans and so on, or runs the card's `tap_action`. On light tiles the icon toggles and the rest opens a light panel (brightness, white temperature, colours). Tile `color` tints the icon, border and background |
 | `entities`, `glance` | Toggles, scene/script buttons, sections, dividers, weblinks, `secondary_info` |
 | `heading` | With entity badges |
 | `markdown` | Templates are rendered live by Home Assistant |
@@ -110,8 +110,13 @@ are translated with Home Assistant's own translations, and icons come from
 Material Design Icons (bundled).
 
 `tap_action` supports `toggle`, `perform-action` (`call-service`), `navigate`
-(within the allowed dashboards) and `url`. `more-info` falls back to toggle for
-entities that can be toggled.
+(within the allowed dashboards) and `url`. `more-info` opens the light panel for
+lights and falls back to toggle for other entities that can be toggled. The
+light panel offers the light's favourite colours when it has some (set them in
+Home Assistant's light dialog), otherwise a fixed palette.
+
+In `markdown` cards, `<ha-alert alert-type="info|warning|error|success">` boxes
+are styled too.
 
 ### Colour by state
 

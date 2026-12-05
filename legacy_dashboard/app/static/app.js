@@ -9,6 +9,7 @@
   var rev = parseInt(body.getAttribute('data-rev'), 10) || 0;
   var dash = body.getAttribute('data-d');
   var view = body.getAttribute('data-v');
+  var more = body.getAttribute('data-e') || '';
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var loading = false, again = false, lastSeen = new Date().getTime();
@@ -70,7 +71,7 @@
   function refresh() {
     if (loading) { again = true; return; }
     loading = true;
-    xhr('GET', '/frag?d=' + encodeURIComponent(dash) + '&v=' + encodeURIComponent(view) + '&_=' + new Date().getTime(), null, function (status, text) {
+    xhr('GET', '/frag?d=' + encodeURIComponent(dash) + '&v=' + encodeURIComponent(view) + '&e=' + encodeURIComponent(more) + '&_=' + new Date().getTime(), null, function (status, text) {
       loading = false;
       var r = status === 200 ? parse(text) : null;
       if (r) {

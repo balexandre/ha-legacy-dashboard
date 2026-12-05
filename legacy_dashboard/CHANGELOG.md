@@ -16,3 +16,12 @@
 
 - Tile `color` (HA colour names, hex or rgb): tints the icon, border and
   background while the entity is active, like HA does for the icon.
+
+## 0.1.3
+
+- Light tiles work like in HA: the icon toggles, the rest opens a light panel
+  with power, brightness steps, white temperature presets and colour swatches
+  (the light's favourite colours when it has them).
+- Buttons wrap a styled span, because old WebKit can't lay out a `<button>` as
+  a flex box; long states no longer overflow tiles.
+- `<ha-alert>` in markdown cards is styled.

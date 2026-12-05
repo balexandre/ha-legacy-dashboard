@@ -13,7 +13,7 @@ import logging
 import os
 import time
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -349,7 +349,7 @@ class Hass:
                 self.listeners.discard(q)
 
     # rendering ---------------------------------------------------------------
-    async def render(self, dash, v):
+    async def render(self, dash, v, more=None):
         cfg = self.lovelace.get(dash) or {"views": []}
         views = cfg.get("views") or []
         if cfg.get("strategy") and not views:
@@ -358,7 +358,7 @@ class Hass:
         vidx, view = render.find_view(views, v)
         for _ in range(4):
             ctx = render.Ctx(self, dash, render.view_path(view, vidx))
-            layout, cards, css = render.render_view(ctx, view, vidx)
+            layout, cards, css = render.render_view(ctx, view, vidx, more)
             tabs = render.render_tabs(ctx, dash, views, vidx)
             if not ctx.missing or not self.connected:
                 break
@@ -392,7 +392,7 @@ PAGE = """<!DOCTYPE html>
 <link rel="stylesheet" href="/static/style.css?{sv}">
 <style>{css}</style>
 </head>
-<body data-ver="{ver}" data-rev="{rev}" data-d="{dash}" data-v="{view}">
+<body data-ver="{ver}" data-rev="{rev}" data-d="{dash}" data-v="{view}" data-e="{more}">
 <div id="offline" class="offline{off}">Reconnecting to Home Assistant…</div>
 {tabs}
 <main id="view">{layout}</main>
@@ -412,17 +412,19 @@ async def page(request):
     hass = request.app["hass"]
     dash = pick_dash(request, hass)
     v = request.query.get("v", "")
-    r = await hass.render(dash, v)
+    more = request.query.get("e", "")
+    r = await hass.render(dash, v, more)
     html = PAGE.format(title=render.E(r["title"]), sv=static_version(), css=r["css"], ver=hass.config_ver,
                        rev=hass.rev, dash=render.E(dash), view=render.E(render.view_path(r["views"][r["vidx"]], r["vidx"]) if r["views"] else ""),
-                       off="" if hass.connected else " show", tabs=r["tabs"], layout=r["layout"])
+                       off="" if hass.connected else " show", tabs=r["tabs"], layout=r["layout"],
+                       more=render.E(more))
     return web.Response(text=html, content_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 async def frag(request):
     hass = request.app["hass"]
     dash = pick_dash(request, hass)
-    r = await hass.render(dash, request.query.get("v", ""))
+    r = await hass.render(dash, request.query.get("v", ""), request.query.get("e", ""))
     cards = {cid: {"h": render.h12(html), "html": html} for cid, html in r["cards"].items()}
     return web.json_response({"ver": hass.config_ver, "rev": hass.rev, "ok": hass.connected, "cards": cards},
                              headers={"Cache-Control": "no-store"})
@@ -466,7 +468,13 @@ async def do(request):
     aid = form.get("a", "")
     act = hass.actions.get(aid)
     if act is None:
-        # The page may be older than this process: render the dashboards again.
+        # The page may be older than this process: render the dashboards again,
+        # starting with the page the form came from (it may have a panel open).
+        ref = parse_qs(urlparse(request.headers.get("Referer") or "").query)
+        if (ref.get("d") or [""])[0] in hass.allowed_dashboards:
+            await hass.render(ref["d"][0], (ref.get("v") or [""])[0], (ref.get("e") or [""])[0])
+        act = hass.actions.get(aid)
+    if act is None:
         for d in hass.allowed_dashboards:
             for i, _ in enumerate((hass.lovelace.get(d) or {}).get("views") or []):
                 await hass.render(d, str(i))

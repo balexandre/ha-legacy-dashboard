@@ -189,6 +189,12 @@ class Ctx:
         self.images[iid] = path
         return "/img/" + iid
 
+    def more_href(self, eid):
+        return "/?d=%s&v=%s&e=%s" % (self.dash, self.view_path, eid)
+
+    def close_href(self):
+        return "/?d=%s&v=%s" % (self.dash, self.view_path)
+
     # formatting --------------------------------------------------------
     def local(self, d):
         return d.astimezone(self.d.tz)
@@ -383,11 +389,14 @@ def wrap_tap(ctx, tap, inner, cls, style=""):
     st = (' style="%s"' % style) if style else ""
     if not tap:
         return '<div class="%s"%s>%s</div>' % (cls, st, inner)
+    # Old WebKit (iOS 9-10, Android 4.4) can't lay out a <button> as a flex box,
+    # so the styled element is a span inside a plain button or link.
+    body = '<span class="%s"%s>%s</span>' % (cls, st, inner)
     if tap[0] == "link":
-        return '<a class="%s" href="%s"%s>%s</a>' % (cls, E(tap[1]), st, inner)
+        return '<a class="tap" href="%s">%s</a>' % (E(tap[1]), body)
     conf = (' data-confirm="%s"' % E(tap[2])) if tap[2] else ""
     return ('<form method="post" action="/do" class="f"%s><input type="hidden" name="a" value="%s">'
-            '<button type="submit" class="%s"%s>%s</button></form>') % (conf, tap[1], cls, st, inner)
+            '<button type="submit" class="tap">%s</button></form>') % (conf, tap[1], body)
 
 
 def post_button(ctx, act, inner, cls, confirm=""):
@@ -476,13 +485,21 @@ def tile_card(ctx, cfg):
         r, g, b = rgb
         ibox_style = ' style="color:rgb(%d,%d,%d);background:rgba(%d,%d,%d,.2)"' % (r, g, b, r, g, b)
         card_style = "border-color:rgba(%d,%d,%d,.75);background:rgba(%d,%d,%d,.12)" % (r, g, b, r, g, b)
-    inner = ('<span class="ibox"%s>%s</span><span class="txt"><span class="nm">%s</span>%s</span>'
-             % (ibox_style, ctx.icon(eid, cfg.get("icon")), E(ctx.name(eid, cfg.get("name"))), state))
+    icon = '<span class="ibox"%s>%s</span>' % (ibox_style, ctx.icon(eid, cfg.get("icon")))
+    text = '<span class="txt"><span class="nm">%s</span>%s</span>' % (E(ctx.name(eid, cfg.get("name"))), state)
+    cls = "card tile d-%s%s%s%s" % (dom, " on" if on else "", " vert" if cfg.get("vertical") else "",
+                                    " colored" if card_style else "")
+    if dom in PANEL_DOMAINS and (cfg.get("tap_action") or {}).get("action", "more-info") == "more-info":
+        # Like HA: the icon toggles, the rest opens the light's panel.
+        itap = resolve_tap(ctx, cfg, eid, "icon_tap_action", "toggle")
+        icon_html = wrap_tap(ctx, itap, icon, "ticon") if itap else icon
+        body = '<a class="tbody" href="%s">%s</a>' % (E(ctx.more_href(eid)), text)
+        st = (' style="%s"' % card_style) if card_style else ""
+        return '<div class="%s split"%s>%s%s</div>' % (cls, st, icon_html, body)
+    inner = icon + text
     tap = resolve_tap(ctx, cfg, eid)
     if tap is None and (dom in TOGGLE_DOMAINS or dom in RUN_DOMAINS):
         tap = resolve_tap(ctx, cfg, eid, "icon_tap_action", "toggle")
-    cls = "card tile d-%s%s%s%s" % (dom, " on" if on else "", " vert" if cfg.get("vertical") else "",
-                                    " colored" if card_style else "")
     return wrap_tap(ctx, tap, inner, cls, card_style)
 
 
@@ -922,6 +939,95 @@ CARDS = {
 # Views
 
 
+PANEL_DOMAINS = {"light"}
+COLOR_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"}
+WHITE_PRESETS = [(2200, "Candle"), (2700, "Warm"), (3500, "Soft"), (4500, "Neutral"), (5500, "Daylight"), (6500, "Cool")]
+DEFAULT_COLORS = [(255, 59, 48), (255, 149, 0), (255, 214, 10), (52, 199, 89), (0, 199, 190),
+                  (10, 132, 255), (94, 92, 230), (191, 90, 242), (255, 55, 95)]
+BRIGHTNESS_STEPS = [10, 25, 50, 75, 100]
+
+
+def kelvin_rgb(k):
+    """Approximate colour of a white temperature (Tanner Helland's fit)."""
+    import math
+    t = k / 100.0
+    if t <= 66:
+        r = 255
+        g = 99.4708025861 * math.log(t) - 161.1195681661
+        b = 0 if t <= 19 else 138.5177312231 * math.log(t - 10) - 305.0447927307
+    else:
+        r = 329.698727446 * ((t - 60) ** -0.1332047592)
+        g = 288.1221695283 * ((t - 60) ** -0.0755148492)
+        b = 255
+    return tuple(int(max(0, min(255, v))) for v in (r, g, b))
+
+
+def favorite_rgb(fav):
+    if "rgb_color" in fav or "rgbw_color" in fav or "rgbww_color" in fav:
+        return tuple((fav.get("rgb_color") or fav.get("rgbw_color") or fav.get("rgbww_color"))[:3])
+    if "color_temp_kelvin" in fav:
+        return kelvin_rgb(fav["color_temp_kelvin"])
+    if "hs_color" in fav:
+        import colorsys
+        h, sat = fav["hs_color"]
+        return tuple(int(v * 255) for v in colorsys.hsv_to_rgb(h / 360.0, sat / 100.0, 1))
+    return (200, 200, 200)
+
+
+def light_panel(ctx, eid):
+    """The tablet's version of HA's light dialog: power, brightness, white and colour."""
+    a = ctx.attrs(eid)
+    st = ctx.state(eid)
+    on = st == "on"
+    modes = set(a.get("supported_color_modes") or [])
+    target = {"entity_id": eid}
+
+    def turn_on(data):
+        return {"domain": "light", "service": "turn_on", "data": data, "target": target}
+
+    parts = []
+    head = ('<div class="phead"><span class="ibox">%s</span><span class="ptitle"><b>%s</b><br>%s</span>'
+            '<a class="pclose" href="%s">%s</a></div>') % (
+        ctx.icon(eid), E(ctx.name(eid)), ctx.state_html(eid), E(ctx.close_href()), ctx.icon(None, "mdi:close"))
+    parts.append(head)
+    parts.append(post_button(ctx, {"domain": "light", "service": "toggle", "target": target},
+                             ctx.icon(None, "mdi:power") + (" Turn off" if on else " Turn on"),
+                             "bigbtn" + (" on" if on else "")))
+    if modes - {"onoff"}:
+        cur = round(a["brightness"] / 2.55) if on and a.get("brightness") else None
+        pills = "".join(post_button(ctx, turn_on({"brightness_pct": p}), "%d%%" % p,
+                                    "pill" + (" sel" if cur is not None and abs(cur - p) <= 3 else ""))
+                        for p in BRIGHTNESS_STEPS)
+        parts.append('<div class="plabel">Brightness</div><div class="pills">%s</div>' % pills)
+    if "color_temp" in modes:
+        lo = a.get("min_color_temp_kelvin") or 2000
+        hi = a.get("max_color_temp_kelvin") or 6500
+        cur_k = a.get("color_temp_kelvin") if on and a.get("color_mode") == "color_temp" else None
+        sw = []
+        for k, label in WHITE_PRESETS:
+            k = max(lo, min(hi, k))
+            r, g, b = kelvin_rgb(k)
+            sel = " sel" if cur_k and abs(cur_k - k) < 250 else ""
+            sw.append(post_button(ctx, turn_on({"color_temp_kelvin": k}),
+                                  '<span class="dot" style="background:rgb(%d,%d,%d)"></span><span class="sl">%s</span>' % (r, g, b, label),
+                                  "swatch" + sel))
+        parts.append('<div class="plabel">White</div><div class="swatches">%s</div>' % "".join(sw))
+    if modes & COLOR_MODES:
+        favs = ((ctx.reg(eid).get("options") or {}).get("light") or {}).get("favorite_colors")
+        items = []
+        if favs:
+            for fav in favs:
+                if isinstance(fav, dict) and fav:
+                    items.append((favorite_rgb(fav), fav))
+        else:
+            items = [(c, {"rgb_color": list(c)}) for c in DEFAULT_COLORS]
+        sw = "".join(post_button(ctx, turn_on(data), '<span class="dot" style="background:rgb(%d,%d,%d)"></span>' % rgb, "swatch")
+                     for rgb, data in items)
+        parts.append('<div class="plabel">Colour</div><div class="swatches">%s</div>' % sw)
+    return ('<div class="overlay"><a class="scrim" href="%s"></a><div class="pcard">%s</div></div>'
+            % (E(ctx.close_href()), "".join(parts)))
+
+
 def card_columns(cfg):
     go = cfg.get("grid_options") or {}
     c = go.get("columns")
@@ -938,8 +1044,8 @@ def card_columns(cfg):
         return 12
 
 
-def render_view(ctx, view, vid):
-    """Return (layout_html, {card_id: inner_html}, css)."""
+def render_view(ctx, view, vid, more=None):
+    """Return (layout_html, {card_id: inner_html}, css). `more` opens an entity's panel."""
     cards = {}
 
     def slot(cid, cfg, width_cls):
@@ -984,6 +1090,11 @@ def render_view(ctx, view, vid):
         for ci, c in enumerate(view.get("cards") or []):
             out.append(slot("c%s_%d" % (vid, ci), c, "m"))
         layout = '<div class="masonry">%s</div>' % "".join(out)
+    # Only entities that are on this view get a panel.
+    if more and more in ctx.used and more.split(".")[0] in PANEL_DOMAINS:
+        panel = light_panel(ctx, more)
+        cards["more"] = panel
+        layout += '<div id="more" data-h="%s">%s</div>' % (h12(panel), panel)
     return layout, cards, css
 
 

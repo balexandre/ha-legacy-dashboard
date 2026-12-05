@@ -10,6 +10,8 @@
   var dash = body.getAttribute('data-d');
   var view = body.getAttribute('data-v');
   var more = body.getAttribute('data-e') || '';
+  /* The demo site (tools/demo) is static: no live updates, buttons only explain. */
+  var demo = body.getAttribute('data-demo') === '1';
   var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   var loading = false, again = false, lastSeen = new Date().getTime();
@@ -216,6 +218,7 @@
     var f = ev.target;
     if (!f || f.tagName !== 'FORM' || !hasClass(f, 'f')) { return; }
     ev.preventDefault();
+    if (demo) { demoNote(); return; }
     var msg = f.getAttribute('data-confirm');
     if (msg && !window.confirm(msg)) { return; }
     if (hasClass(f, 'busy')) { return; }
@@ -228,6 +231,16 @@
       refresh();
     });
   }, true);
+
+  var demoTimer = null;
+  function demoNote() {
+    var el = document.getElementById('demotoast');
+    if (!el) { return; }
+    el.textContent = 'This is a demo: on your tablet this button would control Home Assistant.';
+    addClass(el, 'show');
+    clearTimeout(demoTimer);
+    demoTimer = setTimeout(function () { rmClass(el, 'show'); }, 2500);
+  }
 
   /* ---- links: stay in the page ----
    * In a home-screen web app (iOS "Add to Home Screen"), iOS opens plain links
@@ -248,6 +261,7 @@
   layoutMasonry();
   window.addEventListener('resize', function () { applyMq(); layoutMasonry(); }, false);
   setInterval(tick, 1000);
+  if (demo) { return; }
   setInterval(refreshImages, 2000);
   startEvents();
   setInterval(function () {

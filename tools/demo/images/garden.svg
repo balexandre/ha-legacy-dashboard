@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" font-family="Helvetica, Arial, sans-serif">
+  <rect width="640" height="360" fill="#a7d3ee"/>
+  <circle cx="540" cy="60" r="30" fill="#ffe08a"/>
+  <path d="M0 170 Q160 140 320 165 T640 160 L640 360 L0 360Z" fill="#6f9e4f"/>
+  <path d="M0 230 Q200 200 400 235 T640 225 L640 360 L0 360Z" fill="#7fb05a"/>
+  <rect x="80" y="120" width="10" height="80" fill="#6b4a33"/><circle cx="85" cy="110" r="45" fill="#3f7a35"/>
+  <rect x="470" y="150" width="8" height="60" fill="#6b4a33"/><circle cx="474" cy="140" r="34" fill="#46833a"/>
+  <rect x="250" y="250" width="140" height="10" fill="#8a6a4a"/><rect x="260" y="260" width="8" height="30" fill="#8a6a4a"/>
+  <rect x="372" y="260" width="8" height="30" fill="#8a6a4a"/>
+  <g fill="#e46a8a"><circle cx="160" cy="300" r="7"/><circle cx="180" cy="310" r="7"/><circle cx="520" cy="300" r="7"/></g>
+  <g fill="#f2c94c"><circle cx="200" cy="296" r="7"/><circle cx="540" cy="312" r="7"/></g>
+  <text x="14" y="26" font-size="16" fill="#fff" stroke="#0006" stroke-width="3" paint-order="stroke">Garden · demo picture</text>
+</svg>

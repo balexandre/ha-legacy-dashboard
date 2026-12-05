@@ -39,6 +39,9 @@ def env(name, default=""):
 TOKEN = env("SUPERVISOR_TOKEN") or env("HA_TOKEN")
 CORE_WS = os.environ.get("CORE_WS", "ws://supervisor/core/websocket")
 CORE_HTTP = os.environ.get("CORE_HTTP", "http://supervisor/core")
+# The Supervisor's Core proxy forwards only /api/ paths. Files from the www
+# folder (/local/...) and other frontend paths come straight from Core.
+CORE_DIRECT = os.environ.get("CORE_DIRECT", "http://homeassistant:8123" if "supervisor" in CORE_HTTP else CORE_HTTP)
 PORT = int(os.environ.get("PORT", "8124"))
 OPTIONS_FILE = Path(os.environ.get("OPTIONS_FILE", "/data/options.json"))
 
@@ -595,7 +598,8 @@ async def img(request):
     path = hass.images.get(request.match_info["iid"])
     if not path:
         raise web.HTTPNotFound()
-    async with hass.session.get(CORE_HTTP + path, headers={"Authorization": "Bearer " + TOKEN}) as r:
+    base = CORE_HTTP if path.startswith("/api/") else CORE_DIRECT
+    async with hass.session.get(base + path, headers={"Authorization": "Bearer " + TOKEN}) as r:
         body = await r.read()
         return web.Response(body=body, status=r.status, content_type=r.content_type,
                             headers={"Cache-Control": "max-age=10"})

@@ -8,6 +8,9 @@ supported"*. The companion app shows the same message because it uses the same
 old web engine. These devices still have good screens, so this project gives
 them a dashboard again.
 
+**[See the demo](https://balexandre.github.io/ha-old-tablet-dashboard-support/)**: a
+sample dashboard rendered by the app, with made-up data.
+
 ## What it does
 
 **Legacy Dashboard** is a Home Assistant app (add-on). It reads a normal
@@ -166,6 +169,8 @@ The app is plain Python (aiohttp) with no build step:
 - `legacy_dashboard/app/charts.py`: graphs and gauges as SVG
 - `legacy_dashboard/app/static/`: ES5 script and CSS
 - `tools/build_icons.py`: regenerates the bundled icon map from `@mdi/js`
+- `tools/demo/`: the demo site. `build_demo.py` renders the sample dashboard in
+  `demo_data.py` to static pages; a GitHub Action publishes it on every push
 
 To run it against a Home Assistant instance from your computer, use a
 long-lived access token:

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" font-family="Helvetica, Arial, sans-serif">
+  <rect width="640" height="360" fill="#9fcbe6"/>
+  <rect y="150" width="640" height="210" fill="#86ad62"/>
+  <path d="M200 360 L280 150 L420 150 L560 360Z" fill="#a8a39b"/>
+  <g stroke="#8f8a82" stroke-width="2"><path d="M240 300 L520 300M260 250 L480 250M275 200 L450 200"/></g>
+  <rect x="300" y="180" width="110" height="50" rx="14" fill="#c0392b"/><rect x="315" y="165" width="80" height="30" rx="10" fill="#c0392b"/>
+  <rect x="322" y="170" width="66" height="20" rx="6" fill="#bfe0f2"/>
+  <circle cx="320" cy="232" r="11" fill="#222"/><circle cx="392" cy="232" r="11" fill="#222"/>
+  <rect x="20" y="70" width="180" height="110" fill="#ece3d3"/><path d="M5 75 L110 20 L215 75Z" fill="#6f5a4a"/>
+  <rect x="70" y="120" width="80" height="60" fill="#7d8b99"/>
+  <circle cx="560" cy="150" r="50" fill="#4f7d3c"/><circle cx="610" cy="170" r="40" fill="#5c8c46"/>
+  <text x="14" y="26" font-size="16" fill="#fff" stroke="#0006" stroke-width="3" paint-order="stroke">Driveway · demo picture</text>
+</svg>

@@ -71,3 +71,20 @@
 - Camera images refresh every 10 seconds; battery sensors get a level icon;
   `picture-glance` shows states with `show_state`.
 - Image, button and event states show as relative times, like HA.
+
+## 0.2.2
+
+- Images from Home Assistant's `www` folder (`/local/...`) load again when
+  the app runs on Home Assistant. The Supervisor proxy only forwards `/api/`
+  paths, so these now come straight from Core.
+
+## 0.2.3
+
+- Tile feature buttons (brightness steps, colours, on/off) centre their
+  text on old WebKit, which couldn't resolve their percentage height.
+
+## 0.2.4
+
+- Demo site: a sample dashboard rendered by the app on GitHub Pages, rebuilt
+  on every push. `app.js` has a demo mode (no live updates; buttons explain
+  that it's a demo).

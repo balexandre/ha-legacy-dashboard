@@ -68,6 +68,40 @@ WEATHER_ICONS = {
 # Default widths (of 12) in a sections view, roughly what HA uses.
 DEFAULT_COLUMNS = {"tile": 6, "button": 3, "sensor": 6, "entity": 6, "light": 6, "gauge": 6}
 
+# HA's named colours (frontend ha-style), tuned a little for a dark page.
+NAMED_COLORS = {
+    "primary": (3, 169, 244), "accent": (255, 152, 0), "red": (244, 67, 54), "pink": (233, 30, 99),
+    "purple": (146, 107, 199), "deep-purple": (110, 65, 171), "indigo": (63, 81, 181),
+    "blue": (33, 150, 243), "light-blue": (3, 169, 244), "cyan": (0, 188, 212), "teal": (0, 150, 136),
+    "green": (76, 175, 80), "light-green": (139, 195, 74), "lime": (205, 220, 57),
+    "yellow": (255, 235, 59), "amber": (255, 193, 7), "orange": (255, 152, 0),
+    "deep-orange": (255, 111, 34), "brown": (121, 85, 72), "light-grey": (189, 189, 189),
+    "grey": (158, 158, 158), "dark-grey": (96, 96, 96), "blue-grey": (96, 125, 139),
+    "black": (0, 0, 0), "white": (255, 255, 255),
+}
+
+
+def color_rgb(value):
+    """'green', '#4caf50', '#4cf' or [r, g, b] -> (r, g, b), or None."""
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        return tuple(int(v) for v in value)
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower()
+    if v in NAMED_COLORS:
+        return NAMED_COLORS[v]
+    m = re.match(r"^#([0-9a-f]{3}|[0-9a-f]{6})$", v)
+    if m:
+        h = m.group(1)
+        if len(h) == 3:
+            h = "".join(c * 2 for c in h)
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    m = re.match(r"^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$", v)
+    if m:
+        return tuple(int(x) for x in m.groups())
+    return None
+
+
 DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -344,15 +378,16 @@ def nav_href(ctx, path):
     return "#"
 
 
-def wrap_tap(ctx, tap, inner, cls):
+def wrap_tap(ctx, tap, inner, cls, style=""):
     """Wrap clickable content in a form button or a link."""
+    st = (' style="%s"' % style) if style else ""
     if not tap:
-        return '<div class="%s">%s</div>' % (cls, inner)
+        return '<div class="%s"%s>%s</div>' % (cls, st, inner)
     if tap[0] == "link":
-        return '<a class="%s" href="%s">%s</a>' % (cls, E(tap[1]), inner)
+        return '<a class="%s" href="%s"%s>%s</a>' % (cls, E(tap[1]), st, inner)
     conf = (' data-confirm="%s"' % E(tap[2])) if tap[2] else ""
     return ('<form method="post" action="/do" class="f"%s><input type="hidden" name="a" value="%s">'
-            '<button type="submit" class="%s">%s</button></form>') % (conf, tap[1], cls, inner)
+            '<button type="submit" class="%s"%s>%s</button></form>') % (conf, tap[1], cls, st, inner)
 
 
 def post_button(ctx, act, inner, cls, confirm=""):
@@ -432,13 +467,23 @@ def tile_card(ctx, cfg):
     on = ctx.is_on(eid)
     dom = (eid or ".").split(".")[0]
     state = "" if cfg.get("hide_state") else '<span class="sec">%s</span>' % ctx.state_html(eid)
-    inner = ('<span class="ibox">%s</span><span class="txt"><span class="nm">%s</span>%s</span>'
-             % (ctx.icon(eid, cfg.get("icon")), E(ctx.name(eid, cfg.get("name"))), state))
+    # Like HA, a tile's colour shows while the entity is active; sensors always are.
+    rgb = color_rgb(cfg.get("color"))
+    active = ctx.state(eid) not in ("unavailable", "unknown") and (
+        on or dom not in TOGGLE_DOMAINS | {"binary_sensor", "lock", "media_player", "climate", "vacuum"})
+    ibox_style = card_style = ""
+    if rgb and active:
+        r, g, b = rgb
+        ibox_style = ' style="color:rgb(%d,%d,%d);background:rgba(%d,%d,%d,.2)"' % (r, g, b, r, g, b)
+        card_style = "border-color:rgba(%d,%d,%d,.75);background:rgba(%d,%d,%d,.12)" % (r, g, b, r, g, b)
+    inner = ('<span class="ibox"%s>%s</span><span class="txt"><span class="nm">%s</span>%s</span>'
+             % (ibox_style, ctx.icon(eid, cfg.get("icon")), E(ctx.name(eid, cfg.get("name"))), state))
     tap = resolve_tap(ctx, cfg, eid)
     if tap is None and (dom in TOGGLE_DOMAINS or dom in RUN_DOMAINS):
         tap = resolve_tap(ctx, cfg, eid, "icon_tap_action", "toggle")
-    cls = "card tile d-%s%s%s" % (dom, " on" if on else "", " vert" if cfg.get("vertical") else "")
-    return wrap_tap(ctx, tap, inner, cls)
+    cls = "card tile d-%s%s%s%s" % (dom, " on" if on else "", " vert" if cfg.get("vertical") else "",
+                                    " colored" if card_style else "")
+    return wrap_tap(ctx, tap, inner, cls, card_style)
 
 
 def button_card(ctx, cfg):

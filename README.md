@@ -92,7 +92,7 @@ the home screen and keep the screen on while charging (Developer options →
 
 | Card | Notes |
 | --- | --- |
-| `tile`, `button`, `entity`, `sensor` | Tapping toggles lights, switches, fans and so on, or runs the card's `tap_action` |
+| `tile`, `button`, `entity`, `sensor` | Tapping toggles lights, switches, fans and so on, or runs the card's `tap_action`. Tile `color` tints the icon, border and background |
 | `entities`, `glance` | Toggles, scene/script buttons, sections, dividers, weblinks, `secondary_info` |
 | `heading` | With entity badges |
 | `markdown` | Templates are rendered live by Home Assistant |
@@ -112,6 +112,25 @@ Material Design Icons (bundled).
 `tap_action` supports `toggle`, `perform-action` (`call-service`), `navigate`
 (within the allowed dashboards) and `url`. `more-info` falls back to toggle for
 entities that can be toggled.
+
+### Colour by state
+
+Core tiles have a fixed `color`. To colour by state, add one tile per state
+with a `visibility` condition. Both Home Assistant and the tablet show only the
+matching one:
+
+```yaml
+- type: tile
+  entity: sensor.electricity_price
+  color: red
+  visibility:
+    - condition: state
+      entity: sensor.electricity_price_level
+      state: red
+```
+
+In `markdown` cards, `<font color="#e53935">text</font>` works in Home
+Assistant and on the tablet.
 
 ## Security
 

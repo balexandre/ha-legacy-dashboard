@@ -37,3 +37,8 @@
 
 - Links (light panel, tabs, navigation) open in the same page. In an iOS
   home-screen web app they used to open in Safari.
+
+## 0.1.6
+
+- App icon: home-screen icons for iPad/iPhone and Android, a favicon, and an
+  icon for the app store in Home Assistant.

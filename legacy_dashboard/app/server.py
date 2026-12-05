@@ -388,6 +388,13 @@ PAGE = """<!DOCTYPE html>
 <meta name="apple-mobile-web-app-title" content="{title}">
 <meta name="theme-color" content="#101418">
 <title>{title}</title>
+<link rel="apple-touch-icon" href="/static/apple-touch-icon-180.png">
+<link rel="apple-touch-icon" sizes="152x152" href="/static/apple-touch-icon-152.png">
+<link rel="apple-touch-icon" sizes="167x167" href="/static/apple-touch-icon-167.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/static/apple-touch-icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+<link rel="icon" type="image/svg+xml" href="/static/icon.svg">
 <noscript><meta http-equiv="refresh" content="30"></noscript>
 <link rel="stylesheet" href="/static/style.css?{sv}">
 <style>{css}</style>
@@ -528,8 +535,19 @@ async def static(request):
     p = APP_DIR / "static" / name
     if "/" in name or not p.is_file():
         raise web.HTTPNotFound()
-    ctype = "text/css" if name.endswith(".css") else "application/javascript"
+    ctype = STATIC_TYPES.get(p.suffix, "application/octet-stream")
     return web.Response(body=p.read_bytes(), content_type=ctype, headers={"Cache-Control": "max-age=86400"})
+
+
+STATIC_TYPES = {".css": "text/css", ".js": "application/javascript", ".png": "image/png", ".svg": "image/svg+xml"}
+
+
+def static_alias(name):
+    """Serve a static file at a fixed root path that browsers ask for on their own."""
+    async def handler(request):
+        p = APP_DIR / "static" / name
+        return web.Response(body=p.read_bytes(), content_type="image/png", headers={"Cache-Control": "max-age=86400"})
+    return handler
 
 
 async def start_hass(app):
@@ -553,6 +571,10 @@ def main():
     app.router.add_post("/do", do)
     app.router.add_get("/img/{iid}", img)
     app.router.add_get("/static/{name}", static)
+    # Old browsers look for these at the root, whatever the page links to.
+    app.router.add_get("/favicon.ico", static_alias("favicon-32.png"))
+    app.router.add_get("/apple-touch-icon.png", static_alias("apple-touch-icon-180.png"))
+    app.router.add_get("/apple-touch-icon-precomposed.png", static_alias("apple-touch-icon-180.png"))
     app.on_startup.append(start_hass)
     app.on_cleanup.append(stop_hass)
     LOG.info("Serving %s on port %d", ", ".join(opts["dashboards"]), PORT)

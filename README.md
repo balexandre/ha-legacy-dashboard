@@ -29,9 +29,15 @@ It does **not** try to run the full Home Assistant frontend. There's no
 more-info dialog and no editor, just the cards you put on the dashboard.
 Graphs are drawn on the server as simple SVG.
 
-```
-Home Assistant  --websocket-->  Legacy Dashboard app  --plain HTML-->  old tablet
-(dashboard config, states)      (renders on server)    <--form POST--
+```mermaid
+flowchart LR
+    HA["<b>Home Assistant</b><br/>dashboards and states"]
+    App["<b>Legacy Dashboard app</b><br/>renders on the server"]
+    Tablet["<b>Old tablet</b><br/>iPad on iOS 9-12<br/>Android 4.4+"]
+    HA -- "websocket: config,<br/>states, changes" --> App
+    App -- "plain HTML,<br/>live updates" --> Tablet
+    Tablet -- "button tap<br/>(form POST)" --> App
+    App -- "action" --> HA
 ```
 
 ## Target browsers

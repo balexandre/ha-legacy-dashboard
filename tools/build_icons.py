@@ -24,9 +24,13 @@ def camel(name):
 
 
 icons = {}
+for icon in meta:  # real names first: "power" is also an alias of "exponent"
+    path = paths.get(camel(icon["name"]))
+    if path:
+        icons[icon["name"]] = path
 for icon in meta:
-    for name in [icon["name"]] + list(icon.get("aliases") or []):
-        path = paths.get(camel(icon["name"]))
+    path = paths.get(camel(icon["name"]))
+    for name in icon.get("aliases") or []:
         if path and name not in icons:
             icons[name] = path
 out = Path(__file__).resolve().parent.parent / "legacy_dashboard" / "app" / "mdi.json"

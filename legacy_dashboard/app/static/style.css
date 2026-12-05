@@ -22,8 +22,8 @@ button {
 .pills .tap, .tfoot .tap, .hbadges .tap, .chips .tap, .tbtns .tap, .media .tap, .pchips .tap, .swatches .tap { width: auto; height: auto; }
 .cw > form, .cw > a.tap, .gi > form, .gi > a.tap { display: -webkit-flex; display: flex; }
 .cw > form > .tap, .gi > form > .tap { -webkit-flex: 1 1 auto; flex: 1 1 auto; }
-.gwrap > form, .gwrap > a.tap { width: 25%; }
-.gwrap .tap .gitem { width: 100%; }
+.gcell { display: block; }
+.gcell > form, .gcell > a.tap, .gcell .gitem { width: 100%; }
 .ic { width: 24px; height: 24px; fill: currentColor; vertical-align: middle; display: inline-block; }
 .hidden { display: none !important; }
 .offline {
@@ -120,7 +120,7 @@ form.err .card, form.err .row { background: #4a1c1a; }
 
 /* glance */
 .gwrap { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
-.gitem { width: 25%; text-align: center; padding: 6px 2px; display: block; }
+.gitem { width: 100%; text-align: center; padding: 6px 2px; display: block; }
 .gname, .gstate { display: block; font-size: 13px; color: #9aa3ad; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gicon { display: block; color: #9aa3ad; margin: 4px 0; }
 .gicon.on { color: #ffb74d; }
@@ -278,3 +278,98 @@ ha-alert[alert-type="success"] { border-left-color: #66bb6a; background: rgba(10
 .frow > form:first-child { margin-left: 0; }
 .fbtn { display: block; height: 48px; border-radius: 14px; background: #252d36; text-align: center; padding-top: 12px; }
 .fval { -webkit-flex: 0 0 70px; flex: 0 0 70px; text-align: center; font-size: 20px; margin-left: 8px; }
+
+/* picture-elements */
+.pel { position: relative; }
+.pel-el { white-space: nowrap; }
+.pel-el .ic { display: block; }
+.pel-in { display: block; }
+.peon { color: #ffb74d; }
+
+/* masonry: cards keep their own height */
+.masonry { -webkit-align-items: flex-start; align-items: flex-start; }
+.mcols { display: -webkit-flex; display: flex; width: 100%; -webkit-align-items: flex-start; align-items: flex-start; }
+.mcol { display: block; }
+.mcol > .cw { width: 100%; }
+
+/* value with a smaller unit (entity, sensor, statistic, gauge) */
+.sval small, .gval small { font-size: 55%; color: #9aa3ad; }
+.sensor.has-graph { padding-bottom: 0; }
+.sensor.has-graph .chart { margin: 6px -16px 0; }
+
+/* gauge */
+.gauge { text-align: center; }
+.gsvg { display: block; width: 100%; max-width: 220px; margin: 0 auto; }
+.gval { font-size: 26px; margin-top: -6px; }
+.gname { color: #9aa3ad; font-size: 15px; margin-top: 2px; }
+
+/* clock: seconds and analog */
+.clock.secs .time { font-size: 44px; }
+.clock.secs.size-medium .time { font-size: 60px; }
+.clock.secs.size-large .time { font-size: 80px; }
+.clock.analog { text-align: center; }
+.aclock { display: block; width: 140px; height: 140px; margin: 4px auto 0; }
+.size-medium .aclock { width: 180px; height: 180px; }
+.size-large .aclock { width: 230px; height: 230px; }
+.aclock circle { fill: #12171c; stroke: #2f3842; stroke-width: 2; }
+.aclock .ticks line { stroke: #6f7883; stroke-width: 2; }
+.aclock .ahh, .aclock .ahm { stroke: #e8eaed; stroke-linecap: round; }
+.aclock .ahh { stroke-width: 4; } .aclock .ahm { stroke-width: 3; }
+.aclock .ahs { stroke: #ef5350; stroke-width: 1.5; }
+.aclock .ahc { fill: #e8eaed; stroke: none; }
+
+/* charts (history, statistics, sensor graph) */
+.chart { position: relative; margin-top: 8px; }
+.chart.empty { color: #6f7883; font-size: 14px; padding: 20px 0; text-align: center; }
+.csvg { display: block; width: 100%; }
+.cax {
+  position: absolute; left: 0; top: 0; bottom: 0; font-size: 11px; color: #9aa3ad;
+  display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column;
+  -webkit-justify-content: space-between; justify-content: space-between; pointer-events: none;
+}
+.cax span { background: rgba(26, 32, 39, .8); padding: 0 3px; border-radius: 4px; }
+.legend { display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; font-size: 13px; color: #c9ced4; margin-top: 4px; }
+.lg { margin: 2px 14px 2px 0; }
+.lg i { display: inline-block; width: 10px; height: 10px; border-radius: 5px; margin-right: 6px; }
+.lg b { font-weight: 600; margin-left: 4px; }
+.timeline { margin-top: 6px; }
+.tlrow { margin-top: 8px; }
+.tlname { font-size: 13px; color: #c9ced4; margin-bottom: 3px; }
+.tlbar { display: -webkit-flex; display: flex; height: 24px; border-radius: 6px; overflow: hidden; background: #20262d; }
+.tlbar span {
+  display: block; -webkit-flex: none; flex: none; height: 24px; line-height: 24px; font-size: 11px; color: #12171c;
+  font-weight: 600; overflow: hidden; white-space: nowrap; padding-left: 4px;
+}
+.taxis { display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between; font-size: 12px; color: #6f7883; margin-top: 4px; }
+
+/* calendar, logbook */
+.cdot { width: 10px; height: 10px; border-radius: 5px; margin: 0 14px 0 6px; -webkit-flex: 0 0 10px; flex: 0 0 10px; }
+.lbmsg { color: #9aa3ad; }
+
+/* webpage */
+.ifr { position: relative; height: 0; overflow: hidden; border-radius: 12px; background: #fff; }
+.ifr iframe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border: 0; }
+
+/* media control */
+.media { display: block; }
+.media.has-art { padding-right: 16px; }
+.mart { display: block; width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; margin-bottom: 10px; }
+.mrow { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+.mbtns2 { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+.mbtns2 form { width: auto; margin-left: 6px; }
+.roundbtn { padding-top: 12px; }
+.roundbtn.small { width: 40px; height: 40px; padding-top: 8px; background: #252d36; }
+.msrc { font-size: 12px; color: #6f7883; }
+
+/* tile features */
+.fbtn.sel { background: #ffb74d; color: #1a2027; }
+.fsw { display: inline-block; width: 22px; height: 22px; border-radius: 11px; vertical-align: middle; margin-top: -4px; }
+.fpills { margin-top: 6px; }
+
+/* view badges, subview title, screen conditions */
+.heading.vbadges { -webkit-justify-content: center; justify-content: center; padding-top: 4px; }
+.heading.vbadges .htext { display: none; }
+.heading.vbadges .hbadges { -webkit-justify-content: center; justify-content: center; }
+.vtitle { font-size: 18px; font-weight: 600; padding: 8px 6px; }
+.mq { display: -webkit-flex; display: flex; }
+.mq > * { -webkit-flex: 1 1 auto; flex: 1 1 auto; width: 100%; }

@@ -23,8 +23,8 @@ plain HTML, and serves it on its own port (`8124` by default).
 - The page reloads itself when you edit the dashboard in Home Assistant.
 
 It does **not** try to run the full Home Assistant frontend. There's no
-more-info dialog, no editor and no history graphs, just the cards you put on
-the dashboard.
+more-info dialog and no editor, just the cards you put on the dashboard.
+Graphs are drawn on the server as simple SVG.
 
 ```
 Home Assistant  --websocket-->  Legacy Dashboard app  --plain HTML-->  old tablet
@@ -95,20 +95,29 @@ the home screen and keep the screen on while charging (Developer options →
 
 | Card | Notes |
 | --- | --- |
-| `tile`, `button`, `entity`, `sensor` | Tapping toggles switches, fans and so on, or runs the card's `tap_action`. On light tiles the icon toggles and the rest opens a light panel (brightness, white temperature, colours). Tile `color` tints the icon, border and background. Tile features `media-player-playback` and `media-player-volume-buttons`/`-slider` become button rows |
-| `entities`, `glance` | Toggles, scene/script buttons, sections, dividers, weblinks, `secondary_info` |
+| `tile`, `button`, `entity`, `sensor` | Tapping toggles switches, fans and so on, or runs the card's `tap_action`. On light tiles the icon toggles and the rest opens a light panel (brightness, white temperature, colours). Tile `color` and `state_content` work. The sensor card draws its graph |
+| Tile features | Toggle, light brightness/temperature, select options, numeric input, target temperature, climate/fan/humidifier/water heater modes, vacuum, lawn mower, alarm, cover, fan speed, lock, update, counter and media player controls, as buttons |
+| `entities`, `glance` | Toggles, scene/script buttons, sections, dividers, weblinks, `secondary_info`, glance `columns` |
 | `heading` | With entity badges |
 | `markdown` | Templates are rendered live by Home Assistant |
-| `clock` | Updated on the tablet every second |
+| `clock` | Digital or analog, updated on the tablet every second |
 | `weather-forecast` | Current conditions plus daily or hourly forecast |
 | `todo-list`, `shopping-list` | Add items, tick them off, clear completed |
-| `light`, `thermostat`, `gauge`, `alarm-panel`, `media-control` | Simple versions |
-| `picture`, `picture-entity`, `picture-glance` | Images go through the app (camera snapshots too) |
+| `gauge` | Arc with `severity` or `segments` colours and `needle` |
+| `history-graph`, `statistics-graph`, `statistic` | Drawn on the server as SVG lines, bars and timelines |
+| `calendar`, `logbook` | Upcoming events (14 days) and recent entries as lists |
+| `light`, `thermostat`, `alarm-panel`, `media-control` | Simple versions; media control shows the artwork and previous/play/next |
+| `picture`, `picture-entity`, `picture-glance` | Images go through the app; camera snapshots refresh every 10 seconds |
+| `picture-elements` | Icons, state icons, labels, badges and action buttons placed on the image, plus conditional elements |
+| `iframe` | The page in a frame (the old browser has to be able to show it) |
+| `map` | A list of the entities and where they are (no map tiles) |
 | `horizontal-stack`, `vertical-stack`, `grid`, `conditional`, `entity-filter`, `area` | |
 
+
 Views of type `sections`, `masonry` and `panel` are supported, including view
-badges, tabs and subviews. Card and section `visibility` conditions based on
-states work; screen and user conditions are treated as visible. Entity states
+badges, tabs and subviews. Masonry views place cards in columns like Home
+Assistant. Card and section `visibility` conditions based on states and screen
+size work; user conditions are treated as visible. Entity states
 are translated with Home Assistant's own translations, and icons come from
 Material Design Icons (bundled).
 
@@ -154,6 +163,7 @@ The app is plain Python (aiohttp) with no build step:
 
 - `legacy_dashboard/app/server.py`: websocket client, caches, HTTP endpoints
 - `legacy_dashboard/app/render.py`: Lovelace config to HTML
+- `legacy_dashboard/app/charts.py`: graphs and gauges as SVG
 - `legacy_dashboard/app/static/`: ES5 script and CSS
 - `tools/build_icons.py`: regenerates the bundled icon map from `@mdi/js`
 

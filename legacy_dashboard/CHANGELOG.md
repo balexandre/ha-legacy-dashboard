@@ -42,3 +42,32 @@
 
 - App icon: home-screen icons for iPad/iPhone and Android, a favicon, and an
   icon for the app store in Home Assistant.
+
+## 0.2.0
+
+- `picture-elements` cards: the image with icons, state labels, badges and
+  action buttons placed on it, and conditional elements.
+- Sections views size their columns by the sections' total `column_span`,
+  like Home Assistant.
+- Icons: real MDI names win over aliases (`mdi:power` was showing the
+  exponent icon, `mdi:stop` an octagon).
+
+## 0.2.1
+
+- New cards, drawn on the server as SVG: `history-graph` (lines per unit and
+  a timeline for on/off states), `statistics-graph`, `statistic`, plus the
+  sensor card's graph. Also `calendar` (next 14 days), `logbook` and
+  `iframe`.
+- `gauge`: a real arc, with `severity` or `segments` colours and `needle`.
+- `clock`: analog clocks and `time_format`/seconds options.
+- Tile features: toggle, light brightness and temperature, select options,
+  numeric input, target temperature, climate/fan/humidifier/water heater
+  modes, vacuum, lawn mower, alarm, cover, fan speed, lock, update and
+  counter controls. Tile `state_content` too.
+- `media-control` shows the artwork with previous/play/next buttons.
+- `glance` honours `columns`; masonry views place cards in columns like HA
+  (shortest column first); screen `visibility` conditions work; subviews
+  show a Back button.
+- Camera images refresh every 10 seconds; battery sensors get a level icon;
+  `picture-glance` shows states with `show_state`.
+- Image, button and event states show as relative times, like HA.

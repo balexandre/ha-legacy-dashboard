@@ -13,7 +13,8 @@ import logging
 import os
 import time
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, quote, urlparse
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -65,6 +66,8 @@ class Hass:
         self.icons = {}
         self.forecasts = {}
         self.forecast_time = {}
+        self.data = {}        # history, statistics, calendars, logbook: key -> value
+        self.data_time = {}   # key -> when it was fetched
         self.todos = {}
         self.templates = {}
         self.template_subs = {}
@@ -292,14 +295,65 @@ class Hass:
                     self.todos[key[1]] = res.get("items") or []
                 elif key[0] == "template":
                     await self._sub_template(key[1])
+                elif key[0] == "data":
+                    self.data[key[1:]] = await self._fetch_data(key[1:])
+                    self.data_time[key[1:]] = time.time()
             except Exception as e:  # noqa: BLE001
                 LOG.warning("fetch %s failed: %s", key[0], e)
+                if key[0] == "data":
+                    self.data[key[1:]] = None if key[1] == "statistic" else []
+                    self.data_time[key[1:]] = time.time()
                 if key[0] == "forecast":
                     self.forecasts[(key[1], key[2])] = []
                 elif key[0] == "todo":
                     self.todos[key[1]] = []
                 elif key[0] == "template":
                     self.templates[key[1]] = "Template error: %s" % e
+
+    async def _fetch_data(self, key):
+        """History, statistics, calendar events and logbook entries for one card."""
+        kind = key[0]
+        now = datetime.now(timezone.utc)
+        if kind == "history":
+            _, eids, hours = key
+            res = await self.call({"type": "history/history_during_period",
+                                   "start_time": (now - timedelta(hours=hours)).isoformat(),
+                                   "entity_ids": list(eids), "minimal_response": True, "no_attributes": True,
+                                   "significant_changes_only": False}, timeout=30)
+            # compressed rows: {"s": state, "lu": seconds} (first row may have "lc")
+            return {eid: [(r.get("lu") or r.get("lc") or 0, r.get("s")) for r in rows] for eid, rows in (res or {}).items()}
+        if kind == "stats":
+            _, ids, period, days, types = key
+            res = await self.call({"type": "recorder/statistics_during_period",
+                                   "start_time": (now - timedelta(days=days)).isoformat(),
+                                   "statistic_ids": list(ids), "period": period, "types": list(types)}, timeout=30)
+            return res or {}
+        if kind == "statistic":
+            _, sid, period_json, stat_type = key
+            msg = {"type": "recorder/statistic_during_period", "statistic_id": sid, "types": [stat_type]}
+            msg.update(json.loads(period_json))
+            res = await self.call(msg, timeout=30)
+            return (res or {}).get(stat_type)
+        if kind == "calendar":
+            _, eids, days = key
+            start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            end = start + timedelta(days=days)
+            events = []
+            for eid in eids:
+                url = "%s/api/calendars/%s?start=%s&end=%s" % (CORE_HTTP, eid, quote(start.isoformat()), quote(end.isoformat()))
+                async with self.session.get(url, headers={"Authorization": "Bearer " + TOKEN}) as r:
+                    if r.status == 200:
+                        for ev in await r.json():
+                            ev["calendar"] = eid
+                            events.append(ev)
+            return events
+        if kind == "logbook":
+            _, eids, hours = key
+            res = await self.call({"type": "logbook/get_events", "entity_ids": list(eids),
+                                   "start_time": (now - timedelta(hours=hours)).isoformat(),
+                                   "end_time": now.isoformat()}, timeout=30)
+            return res or []
+        return None
 
     async def _sub_template(self, tpl):
         if tpl in self.template_subs:
@@ -496,6 +550,23 @@ async def do(request):
         eid = (act.get("target") or {}).get("entity_id")
         cur = ((hass.states.get(eid) or {}).get("attributes") or {}).get("volume_level") or 0
         data["volume_level"] = round(min(1.0, max(0.0, float(cur) + float(act["volume_delta"]))), 2)
+    if act.get("delta"):
+        # +/- buttons: add the step to the value at the moment of the tap, so
+        # quick repeated taps add up. delta = {field, step, attr?, min?, max?}
+        dl = act["delta"]
+        eid = (act.get("target") or {}).get("entity_id")
+        st = hass.states.get(eid) or {}
+        raw = (st.get("attributes") or {}).get(dl["attr"]) if dl.get("attr") else st.get("state")
+        try:
+            v = float(raw) + float(dl["step"])
+        except (TypeError, ValueError):
+            v = None
+        if v is not None:
+            if dl.get("min") is not None:
+                v = max(float(dl["min"]), v)
+            if dl.get("max") is not None:
+                v = min(float(dl["max"]), v)
+            data[dl["field"]] = round(v, 4)
     if act.get("form_field"):
         value = (form.get(act["form_field"]) or "").strip()
         if not value:

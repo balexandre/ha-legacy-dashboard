@@ -60,10 +60,87 @@
     for (i = 0; i < els.length; i++) {
       els[i].textContent = DAYS[now.getDay()] + ' ' + now.getDate() + ' ' + MONTHS[now.getMonth()];
     }
+    els = document.querySelectorAll('svg[data-analog]');
+    for (i = 0; i < els.length; i++) {
+      el = els[i];
+      var hh = el.querySelector('.ahh'), mm = el.querySelector('.ahm'), ss = el.querySelector('.ahs');
+      if (hh) { hh.setAttribute('transform', 'rotate(' + ((now.getHours() % 12 + now.getMinutes() / 60) * 30) + ' 50 50)'); }
+      if (mm) { mm.setAttribute('transform', 'rotate(' + (now.getMinutes() * 6) + ' 50 50)'); }
+      if (ss) { ss.setAttribute('transform', 'rotate(' + (now.getSeconds() * 6) + ' 50 50)'); }
+    }
     els = document.querySelectorAll('.rt');
     for (i = 0; i < els.length; i++) {
       var ts = parseInt(els[i].getAttribute('data-t'), 10);
       if (ts) { els[i].textContent = relText(ts - now.getTime() / 1000); }
+    }
+  }
+
+  /* ---- screen conditions (visibility with a media query) ---- */
+  function applyMq() {
+    if (!window.matchMedia) { return; }
+    var els = document.querySelectorAll('[data-mq]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i], show = window.matchMedia(el.getAttribute('data-mq')).matches;
+      var box = (el.parentNode && hasClass(el.parentNode, 'cw')) ? el.parentNode : el;
+      box.style.display = show ? '' : 'none';
+    }
+  }
+
+  /* ---- masonry view: cards go into columns, each into the shortest one ----
+   * Same rule as Home Assistant: columns by width (300/600/900/1200px), and
+   * a card goes to the first column under 5 units, else the shortest. The
+   * server sends each card's size (data-sz). Without this script the cards
+   * simply wrap in rows. */
+  var masonryCards = null, masonryN = 0;
+  function layoutMasonry() {
+    var m = document.querySelector('.masonry[data-cols]');
+    if (!m) { return; }
+    var i, w = window.innerWidth || document.documentElement.clientWidth, n = 0, bps = [300, 600, 900, 1200];
+    for (i = 0; i < bps.length; i++) { if (w >= bps[i]) { n++; } }
+    n = Math.max(1, Math.min(n, parseInt(m.getAttribute('data-cols'), 10) || 4));
+    if (n === masonryN) { return; }
+    masonryN = n;
+    if (!masonryCards) {
+      masonryCards = [];
+      var all = m.querySelectorAll('.cw[data-sz]');
+      for (i = 0; i < all.length; i++) { masonryCards.push(all[i]); }
+    }
+    var old = m.querySelector('.mcols');
+    var wrap = document.createElement('div'), cols = [], sizes = [];
+    wrap.className = 'mcols';
+    for (i = 0; i < n; i++) {
+      cols.push(document.createElement('div'));
+      cols[i].className = 'mcol';
+      cols[i].style.width = (100 / n) + '%';
+      wrap.appendChild(cols[i]);
+      sizes.push(0);
+    }
+    for (i = 0; i < masonryCards.length; i++) {
+      var el = masonryCards[i], sz = hasClass(el, 'hidden') ? 0 : (parseInt(el.getAttribute('data-sz'), 10) || 1);
+      var k = 0;
+      for (var j = 0; j < n; j++) {
+        if (sizes[j] < 5) { k = j; break; }
+        if (sizes[j] < sizes[k]) { k = j; }
+      }
+      sizes[k] += sz;
+      cols[k].appendChild(el);
+    }
+    if (old) { m.removeChild(old); }
+    m.appendChild(wrap);
+  }
+
+  /* ---- camera stills: reload images that ask for it (data-refresh seconds) ---- */
+  function refreshImages() {
+    var imgs = document.querySelectorAll('img[data-refresh]'), now = new Date().getTime();
+    for (var i = 0; i < imgs.length; i++) {
+      var im = imgs[i], every = parseInt(im.getAttribute('data-refresh'), 10) * 1000;
+      var last = parseInt(im.getAttribute('data-t') || '0', 10);
+      if (!last) { im.setAttribute('data-t', now); continue; }
+      if (every > 0 && now - last >= every) {
+        var src = im.getAttribute('data-src');
+        im.setAttribute('data-t', now);
+        im.src = src + (src.indexOf('?') >= 0 ? '&' : '?') + '_=' + now;
+      }
     }
   }
 
@@ -92,6 +169,7 @@
           if (c.html) { rmClass(el, 'hidden'); } else { addClass(el, 'hidden'); }
         }
         tick();
+        applyMq();
       } else {
         setOffline(true);
       }
@@ -166,7 +244,11 @@
   }, false);
 
   tick();
+  applyMq();
+  layoutMasonry();
+  window.addEventListener('resize', function () { applyMq(); layoutMasonry(); }, false);
   setInterval(tick, 1000);
+  setInterval(refreshImages, 2000);
   startEvents();
   setInterval(function () {
     var idle = new Date().getTime() - lastSeen;

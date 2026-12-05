@@ -9,7 +9,10 @@ import hashlib
 import html
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
+
+import charts
 
 E = html.escape
 
@@ -66,6 +69,9 @@ WEATHER_ICONS = {
     "windy-variant": "weather-windy-variant",
 }
 # Default widths (of 12) in a sections view, roughly what HA uses.
+# Domains whose state is the time of the last event.
+TIMESTAMP_DOMAINS = {"image", "button", "input_button", "scene", "event", "notify", "conversation", "tts", "stt"}
+
 DEFAULT_COLUMNS = {"tile": 6, "button": 3, "sensor": 6, "entity": 6, "light": 6, "gauge": 6}
 
 # HA's named colours (frontend ha-style), tuned a little for a dark page.
@@ -189,6 +195,12 @@ class Ctx:
         self.images[iid] = path
         return "/img/" + iid
 
+    def data(self, key, ttl):
+        """History, statistics, calendar or logbook data; fetched again after ttl seconds."""
+        if key not in self.d.data or time.time() - self.d.data_time.get(key, 0) > ttl:
+            self.need(("data",) + key)
+        return self.d.data.get(key)
+
     def more_href(self, eid):
         return "/?d=%s&v=%s&e=%s" % (self.dash, self.view_path, eid)
 
@@ -258,6 +270,10 @@ class Ctx:
             d = parse_dt(s)
             if d:
                 return self.rel_html(d)
+        if dom in TIMESTAMP_DOMAINS and s not in ("unknown", "unavailable"):
+            d = parse_dt(s)
+            if d:
+                return self.rel_html(d)
         if dom == "sensor" and dc == "date" and s not in ("unknown", "unavailable"):
             try:
                 d = datetime.strptime(s, "%Y-%m-%d")
@@ -281,6 +297,17 @@ class Ctx:
         if dom == "media_player" and s in ("playing", "paused") and a.get("media_title"):
             text += " · " + " – ".join(x for x in (a.get("media_title"), a.get("media_artist")) if x)
         return E(text)
+
+    def value_html(self, eid, attribute=None):
+        """Big value with a smaller unit, like HA's entity and sensor cards."""
+        st = self.st(eid)
+        if st and not attribute and eid.split(".")[0] in ("sensor", "number", "input_number") \
+                and "options" not in st["attributes"] and st["attributes"].get("device_class") not in ("timestamp", "date"):
+            n = self.fmt_number(eid, st["state"])
+            if n is not None:
+                u = self.unit(eid)
+                return E(n) + ('<small>%s</small>' % E((" " if u != "%" else "") + u) if u else "")
+        return self.state_html(eid, attribute)
 
     def rel_html(self, d):
         secs = (d - self.now).total_seconds()
@@ -316,6 +343,8 @@ class Ctx:
         if dom == "binary_sensor" and dc in BINARY_DC_ICONS:
             on, off = BINARY_DC_ICONS[dc]
             return on if st == "on" else off
+        if dom == "sensor" and dc == "battery":
+            return battery_icon(st)
         if dom == "sensor" and dc in SENSOR_DC_ICONS:
             return SENSOR_DC_ICONS[dc]
         if dom == "sun":
@@ -326,6 +355,18 @@ class Ctx:
         if isinstance(ic, tuple):
             return ic[0] if st in ON_STATES or st == "unlocked" else ic[1]
         return ic
+
+
+def battery_icon(state):
+    """Battery icon that shows the level, like Home Assistant's."""
+    try:
+        level = float(state)
+    except (TypeError, ValueError):
+        return "battery-unknown"
+    if level <= 5:
+        return "battery-alert-variant-outline"
+    tens = int(round(level / 10.0)) * 10
+    return "battery" if tens >= 100 else "battery-%d" % max(10, tens)
 
 
 # --------------------------------------------------------------------------
@@ -462,10 +503,22 @@ def card_html(ctx, cfg):
     fn = CARDS.get(t)
     if fn:
         try:
-            return fn(ctx, cfg)
+            out = fn(ctx, cfg)
         except Exception as e:  # one broken card must not break the page
-            return '<div class="card note">%s: %s</div>' % (E(t), E(str(e)))
-    return fallback_card(ctx, cfg)
+            out = '<div class="card note">%s: %s</div>' % (E(t), E(str(e)))
+    else:
+        out = fallback_card(ctx, cfg)
+    mq = screen_query(cfg.get("visibility"))
+    if mq and out:
+        out = '<div class="mq" data-mq="%s">%s</div>' % (E(mq), out)
+    return out
+
+
+def screen_query(conds):
+    """Screen conditions can't be judged on the server: the tablet checks them with matchMedia."""
+    qs = [c.get("media_query") for c in conds or [] if isinstance(c, dict) and c.get("condition") == "screen"
+          and c.get("media_query") and "," not in c.get("media_query")]
+    return " and ".join(qs)
 
 
 def card_title(cfg):
@@ -477,7 +530,7 @@ def tile_card(ctx, cfg):
     eid = cfg.get("entity")
     on = ctx.is_on(eid)
     dom = (eid or ".").split(".")[0]
-    state = "" if cfg.get("hide_state") else '<span class="sec">%s</span>' % ctx.state_html(eid)
+    state = "" if cfg.get("hide_state") else '<span class="sec">%s</span>' % tile_state(ctx, eid, cfg.get("state_content"))
     # Like HA, a tile's colour shows while the entity is active; sensors always are.
     rgb = color_rgb(cfg.get("color"))
     active = ctx.state(eid) not in ("unavailable", "unknown") and (
@@ -519,6 +572,28 @@ def tile_card(ctx, cfg):
 MP_PAUSE, MP_PREVIOUS, MP_NEXT, MP_PLAY = 1, 16, 32, 16384
 
 
+def tile_state(ctx, eid, content):
+    """The tile's second line; state_content picks state, times and attributes."""
+    if not content:
+        return ctx.state_html(eid)
+    items = content if isinstance(content, list) else [content]
+    st = ctx.st(eid) or {}
+    out = []
+    for it in items:
+        if it == "state":
+            out.append(ctx.state_html(eid))
+        elif it in ("last_changed", "last-changed", "last_updated", "last-updated"):
+            d = parse_dt(st.get("lc" if "changed" in it else "lu"))
+            if d:
+                out.append(ctx.rel_html(d))
+        else:
+            v = (st.get("attributes") or {}).get(it)
+            if v is not None and not isinstance(v, (list, dict)):
+                key = "component.%s.entity_component._.state_attributes.%s.state.%s" % (eid.split(".")[0], it, v)
+                out.append(E(ctx.tr(key) or str(v)))
+    return " · ".join(out) or ctx.state_html(eid)
+
+
 def tile_features(ctx, cfg, eid):
     """HA tile features that make sense without JavaScript, as rows of buttons."""
     if not eid or ctx.state(eid) == "unavailable":
@@ -558,7 +633,153 @@ def tile_features(ctx, cfg, eid):
             rows.append('<div class="frow">%s<span class="fval">%d%%</span>%s</div>' % (
                 post_button(ctx, down, ctx.icon(None, "mdi:volume-minus"), "fbtn"),
                 round(float(vol) * 100), post_button(ctx, up, ctx.icon(None, "mdi:volume-plus"), "fbtn")))
+        else:
+            row = more_features(ctx, f, eid, ftype, a, st, sf)
+            if row:
+                rows.append(row)
     return '<div class="tfeat">%s</div>' % "".join(rows) if rows else ""
+
+
+def svc(domain, service, eid, **data):
+    return {"domain": domain, "service": service, "data": data, "target": {"entity_id": eid}}
+
+
+def btn_row(ctx, items):
+    """Equal-width buttons: items = [(action, inner_html, selected)]."""
+    return '<div class="frow">%s</div>' % "".join(
+        post_button(ctx, act, inner, "fbtn" + (" sel" if sel else "")) for act, inner, sel in items)
+
+
+def pill_row(ctx, items):
+    """Wrapping pills for longer lists of options."""
+    return '<div class="pills fpills">%s</div>' % "".join(
+        post_button(ctx, act, inner, "pill" + (" sel" if sel else "")) for act, inner, sel in items)
+
+
+def stepper(ctx, eid, domain, service, field, value_html, step, attr=None, lo=None, hi=None):
+    def act(s):
+        return {"domain": domain, "service": service, "target": {"entity_id": eid},
+                "delta": {"field": field, "step": s, "attr": attr, "min": lo, "max": hi}}
+    return '<div class="frow">%s<span class="fval">%s</span>%s</div>' % (
+        post_button(ctx, act(-step), ctx.icon(None, "mdi:minus"), "fbtn"), value_html,
+        post_button(ctx, act(step), ctx.icon(None, "mdi:plus"), "fbtn"))
+
+
+def attr_label(ctx, eid, attr, value):
+    dom = eid.split(".")[0]
+    return ctx.tr("component.%s.entity_component._.state_attributes.%s.state.%s" % (dom, attr, value)) or humanize(value)
+
+
+# (attribute with the list, attribute with the current value, service, field) per mode feature
+MODE_FEATURES = {
+    "climate-hvac-modes": ("climate", "hvac_modes", None, "set_hvac_mode", "hvac_mode"),
+    "climate-preset-modes": ("climate", "preset_modes", "preset_mode", "set_preset_mode", "preset_mode"),
+    "climate-fan-modes": ("climate", "fan_modes", "fan_mode", "set_fan_mode", "fan_mode"),
+    "climate-swing-modes": ("climate", "swing_modes", "swing_mode", "set_swing_mode", "swing_mode"),
+    "climate-swing-horizontal-modes": ("climate", "swing_horizontal_modes", "swing_horizontal_mode",
+                                       "set_swing_horizontal_mode", "swing_horizontal_mode"),
+    "fan-preset-modes": ("fan", "preset_modes", "preset_mode", "set_preset_mode", "preset_mode"),
+    "humidifier-modes": ("humidifier", "available_modes", "mode", "set_mode", "mode"),
+    "water-heater-operation-modes": ("water_heater", "operation_list", None, "set_operation_mode", "operation_mode"),
+}
+VACUUM_COMMANDS = {"stop": ("stop", "mdi:stop"), "clean_spot": ("clean_spot", "mdi:target-variant"),
+                   "locate": ("locate", "mdi:map-marker"), "return_home": ("return_to_base", "mdi:home-import-outline")}
+ALARM_SERVICES = {"armed_home": "alarm_arm_home", "armed_away": "alarm_arm_away", "armed_night": "alarm_arm_night",
+                  "armed_vacation": "alarm_arm_vacation", "armed_custom_bypass": "alarm_arm_custom_bypass",
+                  "disarmed": "alarm_disarm"}
+
+
+def more_features(ctx, f, eid, ftype, a, st, sf):
+    dom = eid.split(".")[0]
+    if ftype == "toggle":
+        on = ctx.is_on(eid)
+        return btn_row(ctx, [(svc("homeassistant", "turn_off", eid), "Off", not on),
+                             (svc("homeassistant", "turn_on", eid), "On", on)])
+    if ftype == "light-brightness" and dom == "light":
+        cur = round(a["brightness"] / 2.55) if st == "on" and a.get("brightness") else None
+        return btn_row(ctx, [(svc("light", "turn_on", eid, brightness_pct=p), "%d%%" % p, cur is not None and abs(cur - p) <= 3)
+                             for p in BRIGHTNESS_STEPS])
+    if ftype == "light-color-temp" and dom == "light" and "color_temp" in (a.get("supported_color_modes") or []):
+        lo, hi = a.get("min_color_temp_kelvin") or 2000, a.get("max_color_temp_kelvin") or 6500
+        cur = a.get("color_temp_kelvin") if st == "on" and a.get("color_mode") == "color_temp" else None
+        items = []
+        for k, _ in WHITE_PRESETS:
+            k = max(lo, min(hi, k))
+            items.append((svc("light", "turn_on", eid, color_temp_kelvin=k),
+                          '<span class="fsw" style="background:rgb(%d,%d,%d)"></span>' % kelvin_rgb(k),
+                          bool(cur and abs(cur - k) < 250)))
+        return btn_row(ctx, items)
+    if ftype == "select-options" and dom in ("select", "input_select"):
+        opts = f.get("options") or a.get("options") or []
+        return pill_row(ctx, [(svc(dom, "select_option", eid, option=o), E(ctx.tstate(eid, o)), o == st) for o in opts])
+    if ftype == "numeric-input" and dom in ("number", "input_number"):
+        step = float(a.get("step") or 1)
+        return stepper(ctx, eid, dom, "set_value", "value", ctx.state_html(eid), step, None, a.get("min"), a.get("max"))
+    if ftype == "target-temperature" and dom in ("climate", "water_heater") and a.get("temperature") is not None:
+        step = float(a.get("target_temp_step") or (0.5 if dom == "climate" else 1))
+        return stepper(ctx, eid, dom, "set_temperature", "temperature", "%s°" % E(str(a["temperature"])), step,
+                       "temperature", a.get("min_temp"), a.get("max_temp"))
+    if ftype in MODE_FEATURES and dom == MODE_FEATURES[ftype][0]:
+        _, list_attr, cur_attr, service, field = MODE_FEATURES[ftype]
+        cur = a.get(cur_attr) if cur_attr else st
+        wanted = f.get(list_attr) or f.get("modes") or f.get("operation_modes")
+        modes = [m for m in (a.get(list_attr) or []) if not wanted or m in wanted]
+        lab = (lambda m: ctx.tstate(eid, m)) if cur_attr is None else (lambda m: attr_label(ctx, eid, cur_attr, m))
+        return pill_row(ctx, [(svc(dom, service, eid, **{field: m}), E(lab(m)), m == cur) for m in modes])
+    if ftype == "vacuum-commands" and dom == "vacuum":
+        items = []
+        for c in f.get("commands") or ["start_pause", "return_home"]:
+            if c == "start_pause":
+                if st == "cleaning":
+                    items.append((svc("vacuum", "pause", eid), ctx.icon(None, "mdi:pause"), False))
+                else:
+                    items.append((svc("vacuum", "start", eid), ctx.icon(None, "mdi:play"), False))
+            elif c in VACUUM_COMMANDS:
+                service, icon = VACUUM_COMMANDS[c]
+                items.append((svc("vacuum", service, eid), ctx.icon(None, icon), False))
+        return btn_row(ctx, items) if items else ""
+    if ftype == "lawn-mower-commands" and dom == "lawn_mower":
+        items = []
+        for c in f.get("commands") or ["start_pause", "dock"]:
+            if c == "start_pause":
+                items.append((svc("lawn_mower", "pause" if st == "mowing" else "start_mowing", eid),
+                              ctx.icon(None, "mdi:pause" if st == "mowing" else "mdi:play"), False))
+            elif c == "dock":
+                items.append((svc("lawn_mower", "dock", eid), ctx.icon(None, "mdi:home-import-outline"), False))
+        return btn_row(ctx, items)
+    if ftype == "alarm-modes" and dom == "alarm_control_panel" and not a.get("code_arm_required"):
+        modes = [m for m in f.get("modes") or ["armed_home", "armed_away"] if m in ALARM_SERVICES]
+        return pill_row(ctx, [(svc("alarm_control_panel", ALARM_SERVICES[m], eid), E(ctx.tstate(eid, m)), m == st)
+                              for m in modes])
+    if ftype == "cover-open-close" and dom == "cover":
+        items = []
+        if sf & 1:
+            items.append((svc("cover", "open_cover", eid), ctx.icon(None, "mdi:arrow-up"), False))
+        if sf & 8:
+            items.append((svc("cover", "stop_cover", eid), ctx.icon(None, "mdi:stop"), False))
+        if sf & 2:
+            items.append((svc("cover", "close_cover", eid), ctx.icon(None, "mdi:arrow-down"), False))
+        return btn_row(ctx, items) if items else ""
+    if ftype == "cover-position" and dom == "cover":
+        cur = a.get("current_position")
+        return btn_row(ctx, [(svc("cover", "set_cover_position", eid, position=p), "%d%%" % p, cur == p) for p in (0, 25, 50, 75, 100)])
+    if ftype == "fan-speed" and dom == "fan":
+        step = float(a.get("percentage_step") or 25)
+        n = int(round(100 / step)) if step else 4
+        stops = [int(round(i * 100.0 / n)) for i in range(0, n + 1)] if n <= 6 else [0, 25, 50, 75, 100]
+        cur = a.get("percentage") if st == "on" else 0
+        return btn_row(ctx, [(svc("fan", "set_percentage", eid, percentage=p), "Off" if p == 0 else "%d%%" % p, cur == p)
+                             for p in stops])
+    if ftype == "lock-commands" and dom == "lock":
+        return btn_row(ctx, [(svc("lock", "lock", eid), ctx.icon(None, "mdi:lock"), st == "locked"),
+                             (svc("lock", "unlock", eid), ctx.icon(None, "mdi:lock-open-variant"), st == "unlocked")])
+    if ftype == "update-actions" and dom == "update" and st == "on":
+        return btn_row(ctx, [(svc("update", "install", eid), "Install", False)])
+    if ftype == "counter-actions" and dom == "counter":
+        names = {"decrement": "mdi:minus", "increment": "mdi:plus", "reset": "mdi:restore"}
+        return btn_row(ctx, [(svc("counter", c, eid), ctx.icon(None, names[c]), False)
+                             for c in f.get("actions") or ["decrement", "increment", "reset"] if c in names])
+    return ""
 
 
 def button_card(ctx, cfg):
@@ -568,7 +789,11 @@ def button_card(ctx, cfg):
     tap = resolve_tap(ctx, cfg, eid, default=default)
     parts = []
     if cfg.get("show_icon", True):
-        parts.append('<span class="bicon">%s</span>' % ctx.icon(eid, cfg.get("icon")))
+        ic = ctx.icon(eid, cfg.get("icon"))
+        ih = str(cfg.get("icon_height") or "")
+        if re.match(r"^\d+(\.\d+)?(px|em|rem|%)$", ih):
+            ic = ic.replace('class="ic"', 'class="ic" style="width:%s;height:%s"' % (ih, ih), 1)
+        parts.append('<span class="bicon">%s</span>' % ic)
     if cfg.get("show_name", True):
         nm = cfg.get("name") or (ctx.name(eid) if eid else "")
         parts.append('<span class="nm">%s</span>' % E(nm))
@@ -594,7 +819,14 @@ def entity_row(ctx, row, state_color=False):
             return entity_row(ctx, row.get("row") or {}, state_color)
         return ""
     if rtype == "buttons":
-        return '<div class="row chips">%s</div>' % "".join(badge(ctx, b) for b in row.get("entities") or [])
+        items = []
+        for b in row.get("entities") or []:
+            b = {"entity": b} if isinstance(b, str) else dict(b)
+            b.setdefault("show_name", True)
+            b.setdefault("show_state", False)
+            b.setdefault("tap_action", {"action": "toggle"})
+            items.append(badge(ctx, b))
+        return '<div class="row chips">%s</div>' % "".join(items)
     if rtype in ("button", "call-service") or (rtype is None and "entity" not in row):
         tap = resolve_tap(ctx, row, row.get("entity"), default="toggle")
         inner = '<span class="ricon">%s</span><span class="rname">%s</span><span class="rstate">%s</span>' % (
@@ -656,20 +888,35 @@ def glance_card(ctx, cfg):
             parts.append('<span class="gstate">%s</span>' % ctx.state_html(eid))
         tap = resolve_tap(ctx, e, eid, default="none") if e.get("tap_action") or cfg.get("tap_action") else None
         items.append(wrap_tap(ctx, tap, "".join(parts), "gitem"))
-    return '<div class="card glance">%s<div class="gwrap">%s</div></div>' % (card_title(cfg), "".join(items))
+    try:
+        cols = int(cfg.get("columns") or min(5, max(1, len(items))))
+    except (TypeError, ValueError):
+        cols = 5
+    width = 100.0 / max(1, cols)
+    cells = "".join('<div class="gcell" style="width:%.4f%%">%s</div>' % (width, i) for i in items)
+    return '<div class="card glance">%s<div class="gwrap">%s</div></div>' % (card_title(cfg), cells)
 
 
 def sensor_card(ctx, cfg):
     eid = cfg.get("entity")
-    return ('<div class="card sensor"><div class="shead"><span class="sname">%s</span>%s</div>'
-            '<div class="sval">%s</div></div>') % (E(ctx.name(eid, cfg.get("name"))), ctx.icon(eid, cfg.get("icon")), ctx.state_html(eid))
+    graph = ""
+    if cfg.get("graph") in ("line", "bar"):
+        hours = float(cfg.get("hours_to_show") or 24)
+        series = history_series(ctx, [eid], hours)
+        if series and series[0][1]:
+            now = ctx.now.timestamp()
+            graph = charts.line_chart([("#4dd0c4", series[0][1])], now - hours * 3600, now, fill=True, labels=False,
+                                      height=60)
+    return ('<div class="card sensor%s"><div class="shead"><span class="sname">%s</span>%s</div>'
+            '<div class="sval">%s</div>%s</div>') % (" has-graph" if graph else "", E(ctx.name(eid, cfg.get("name"))),
+                                                     ctx.icon(eid, cfg.get("icon")), ctx.value_html(eid), graph)
 
 
 def entity_card(ctx, cfg):
     eid = cfg.get("entity")
-    val = ctx.state_html(eid, cfg.get("attribute"))
+    val = ctx.value_html(eid, cfg.get("attribute"))
     if cfg.get("unit"):
-        val += " " + E(cfg["unit"])
+        val += "<small> %s</small>" % E(cfg["unit"])
     inner = ('<div class="shead"><span class="sname">%s</span>%s</div><div class="sval">%s</div>'
              % (E(ctx.name(eid, cfg.get("name"))), ctx.icon(eid, cfg.get("icon")), val))
     tap = resolve_tap(ctx, cfg, eid, default="none") if cfg.get("tap_action") else None
@@ -720,10 +967,24 @@ def clock_card(ctx, cfg):
     secs = "1" if cfg.get("show_seconds") else "0"
     size = cfg.get("clock_size", "small")
     now = ctx.local(ctx.now)
-    t = now.strftime("%H:%M:%S" if secs == "1" else "%H:%M")
     date = "%s %d %s" % (DAYS[now.weekday()], now.day, MONTHS[now.month - 1])
-    return ('<div class="card clock size-%s">%s<div class="time" data-clock="%s">%s</div>'
-            '<div class="date" data-date="1">%s</div></div>') % (E(size), card_title(cfg), secs, t, date)
+    if cfg.get("clock_style") == "analog":
+        h = (now.hour % 12 + now.minute / 60.0) * 30
+        m = now.minute * 6
+        ticks = "".join('<line x1="50" y1="6" x2="50" y2="%d" transform="rotate(%d 50 50)"/>' % (12 if i % 3 == 0 else 9, i * 30)
+                        for i in range(12))
+        sec_hand = ('<line class="ahs" x1="50" y1="58" x2="50" y2="12" transform="rotate(%d 50 50)"/>' % (now.second * 6)
+                    if secs == "1" else "")
+        face = ('<svg class="aclock" viewBox="0 0 100 100" data-analog="%s"><circle cx="50" cy="50" r="47"/>'
+                '<g class="ticks">%s</g><line class="ahh" x1="50" y1="54" x2="50" y2="28" transform="rotate(%.1f 50 50)"/>'
+                '<line class="ahm" x1="50" y1="56" x2="50" y2="16" transform="rotate(%d 50 50)"/>%s'
+                '<circle cx="50" cy="50" r="2.5" class="ahc"/></svg>') % (secs, ticks, h, m, sec_hand)
+        return '<div class="card clock analog size-%s">%s%s<div class="date" data-date="1">%s</div></div>' % (
+            E(size), card_title(cfg), face, date)
+    t = now.strftime("%H:%M:%S" if secs == "1" else "%H:%M")
+    return ('<div class="card clock size-%s%s">%s<div class="time" data-clock="%s">%s</div>'
+            '<div class="date" data-date="1">%s</div></div>') % (
+        E(size), " secs" if secs == "1" else "", card_title(cfg), secs, t, date)
 
 
 def weather_card(ctx, cfg):
@@ -795,20 +1056,33 @@ def gauge_card(ctx, cfg):
     eid = cfg.get("entity")
     lo, hi = float(cfg.get("min", 0)), float(cfg.get("max", 100))
     try:
-        v = float(ctx.state(eid))
-        pct = max(0.0, min(100.0, (v - lo) / (hi - lo) * 100))
+        v = float(ctx.attrs(eid).get(cfg["attribute"]) if cfg.get("attribute") else ctx.state(eid))
+        pct = max(0.0, min(1.0, (v - lo) / (hi - lo)))
     except (TypeError, ValueError, ZeroDivisionError):
-        v, pct = None, 0
-    color = ""
+        v, pct = None, None
+    # Like HA: the colour of the highest threshold at or below the value.
+    steps = []
+    for seg in cfg.get("segments") or []:
+        if isinstance(seg, dict) and seg.get("from") is not None:
+            steps.append((float(seg["from"]), seg.get("color") or "#4dd0c4"))
     sev = cfg.get("severity") or {}
-    if v is not None and sev:
-        for name in ("red", "yellow", "green"):
-            if name in sev and v >= float(sev[name]):
-                color = " g-" + name
-                break
-    return ('<div class="card gauge%s"><div class="ctitle">%s</div><div class="sval">%s</div>'
-            '<div class="bar"><span style="width:%.1f%%"></span></div></div>') % (
-        color, E(ctx.name(eid, cfg.get("name"))), ctx.state_html(eid), pct)
+    if not steps and sev:
+        steps = [(float(sev[n]), GAUGE_COLORS[n]) for n in ("green", "yellow", "red") if sev.get(n) is not None]
+    steps.sort(key=lambda s: s[0])
+    col = "#4dd0c4"
+    if v is not None:
+        for f, c in steps:
+            if v >= f:
+                col = c
+    segs = [((f - lo) / (hi - lo), c) for f, c in steps] if steps and hi != lo else None
+    value = ctx.value_html(eid) if not cfg.get("attribute") else E(str(v if v is not None else "–"))
+    if cfg.get("unit") and v is not None:
+        value = E(charts.fmt_num(v)) + "<small> %s</small>" % E(cfg["unit"])
+    return ('<div class="card gauge">%s<div class="gval">%s</div><div class="gname">%s</div></div>') % (
+        charts.gauge(pct, col, segs, bool(cfg.get("needle"))), value, E(ctx.name(eid, cfg.get("name"))))
+
+
+GAUGE_COLORS = {"green": "#43a047", "yellow": "#f9a825", "red": "#e53935"}
 
 
 def alarm_card(ctx, cfg):
@@ -861,15 +1135,42 @@ def todo_card(ctx, cfg):
 def media_card(ctx, cfg):
     eid = cfg.get("entity")
     a = ctx.attrs(eid)
-    title = a.get("media_title") or ""
-    artist = a.get("media_artist") or ""
     st = ctx.state(eid)
-    btn = ""
+    sf = int(a.get("supported_features") or 0)
+    title = a.get("media_title") or ""
+    artist = a.get("media_artist") or a.get("media_album_name") or ""
+    art = ""
+    if a.get("entity_picture") and st in ("playing", "paused"):
+        art = '<img class="mart" src="%s" alt="">' % E(ctx.image(a["entity_picture"]))
+    target = {"entity_id": eid}
+    btns = []
     if st not in ("off", "unavailable", "unknown"):
-        btn = post_button(ctx, {"domain": "media_player", "service": "media_play_pause", "target": {"entity_id": eid}},
-                          ctx.icon(None, "mdi:pause" if st == "playing" else "mdi:play"), "roundbtn")
-    return ('<div class="card media"><div class="mtext"><b>%s</b><br>%s</div>%s</div>'
-            % (E(ctx.name(eid, cfg.get("name"))), E(" – ".join(x for x in (title, artist) if x) or ctx.tstate(eid)), btn))
+        if sf & MP_PREVIOUS:
+            btns.append(post_button(ctx, {"domain": "media_player", "service": "media_previous_track", "target": target},
+                                    ctx.icon(None, "mdi:skip-previous"), "roundbtn small"))
+        btns.append(post_button(ctx, {"domain": "media_player", "service": "media_play_pause", "target": target},
+                                ctx.icon(None, "mdi:pause" if st == "playing" else "mdi:play"), "roundbtn"))
+        if sf & MP_NEXT:
+            btns.append(post_button(ctx, {"domain": "media_player", "service": "media_next_track", "target": target},
+                                    ctx.icon(None, "mdi:skip-next"), "roundbtn small"))
+    text = '<div class="mtext"><b>%s</b><br>%s</div>' % (
+        E(title or ctx.name(eid, cfg.get("name"))),
+        E(artist if title else ctx.tstate(eid)) + (('<br><span class="msrc">%s</span>' % E(ctx.name(eid, cfg.get("name")))) if title else ""))
+    return '<div class="card media%s">%s<div class="mrow">%s<div class="mbtns2">%s</div></div></div>' % (
+        " has-art" if art else "", art, text, "".join(btns))
+
+
+def camera_img(ctx, cam, extra=""):
+    """A camera still through the app's own token, reloaded every 10 s like HA's 'auto' view."""
+    src = ctx.image("/api/camera_proxy/%s?width=640" % cam)
+    return '<img src="%s" data-src="%s" data-refresh="10" alt=""%s>' % (E(src), E(src), extra)
+
+
+def entity_img(ctx, eid, image=None):
+    if not image and eid and eid.startswith("camera.") and ctx.state(eid) != "unavailable":
+        return camera_img(ctx, eid)
+    img = image or ctx.attrs(eid).get("entity_picture") or ""
+    return '<img src="%s" alt="">' % E(ctx.image(img))
 
 
 def picture_card(ctx, cfg):
@@ -880,27 +1181,26 @@ def picture_card(ctx, cfg):
 
 def picture_entity_card(ctx, cfg):
     eid = cfg.get("entity")
-    a = ctx.attrs(eid)
-    img = cfg.get("image") or a.get("entity_picture") or ""
-    src = ctx.image(img)
+    pic = entity_img(ctx, eid, cfg.get("image"))
     cap = ""
     if cfg.get("show_name", True) or cfg.get("show_state", True):
         cap = '<span class="pcap">%s%s</span>' % (
             E(ctx.name(eid, cfg.get("name"))) if cfg.get("show_name", True) else "",
             (" · " + ctx.state_html(eid)) if cfg.get("show_state", True) else "")
     tap = resolve_tap(ctx, cfg, eid, default="none") if cfg.get("tap_action") else None
-    return wrap_tap(ctx, tap, '<img src="%s" alt="">%s' % (E(src), cap), "card picture")
+    return wrap_tap(ctx, tap, pic + cap, "card picture")
 
 
 def picture_glance_card(ctx, cfg):
-    img = cfg.get("image") or (ctx.attrs(cfg["camera_image"]).get("entity_picture") if cfg.get("camera_image") else "")
-    if not img and cfg.get("entity"):
-        img = ctx.attrs(cfg["entity"]).get("entity_picture")
-    chips = "".join(badge(ctx, dict(e, show_state=False) if isinstance(e, dict) else {"entity": e, "show_state": False,
+    if cfg.get("image"):
+        pic = '<img src="%s" alt="">' % E(ctx.image(cfg["image"]))
+    else:
+        pic = entity_img(ctx, cfg.get("camera_image") or cfg.get("entity"))
+    chips = "".join(badge(ctx, dict(e, show_state=bool(e.get("show_state"))) if isinstance(e, dict) else {"entity": e, "show_state": False,
                                                                                        "tap_action": {"action": "toggle"}})
                     for e in cfg.get("entities") or [])
-    return '<div class="card picture"><img src="%s" alt=""><span class="pcap">%s <span class="pchips">%s</span></span></div>' % (
-        E(ctx.image(img or "")), E(cfg.get("title", "")), chips)
+    return '<div class="card picture">%s<span class="pcap">%s <span class="pchips">%s</span></span></div>' % (
+        pic, E(cfg.get("title", "")), chips)
 
 
 def stack_card(ctx, cfg, cls):
@@ -958,6 +1258,377 @@ def area_card(ctx, cfg):
     return entities_card(ctx, {"title": ctx.d.area_names.get(area, area), "entities": sorted(ents)})
 
 
+SAFE_CSS_VALUE = re.compile(r"^[^;{}<>\"\\]*$")
+SAFE_CSS_PROP = re.compile(r"^[a-z][a-z-]*$")
+
+
+def element_style(style, default_center=True):
+    """picture-elements 'style' dict -> inline CSS old browsers understand. Returns (css, icon_px)."""
+    style = dict(style or {}) if isinstance(style, dict) else {}
+    icon_px = None
+    out = ["position:absolute"]
+    if default_center and "transform" not in style:
+        style["transform"] = "translate(-50%,-50%)"
+    for k, v in style.items():
+        k = str(k).strip().lower()
+        v = str(v).strip()
+        if not SAFE_CSS_VALUE.match(v):
+            continue
+        if k == "--mdc-icon-size":
+            m = re.match(r"^(\d+(?:\.\d+)?)px$", v)
+            icon_px = float(m.group(1)) if m else icon_px
+            continue
+        if not SAFE_CSS_PROP.match(k):
+            continue  # other custom properties
+        if k == "aspect-ratio":
+            continue
+        out.append("%s:%s" % (k, v))
+        if k in ("transform", "transform-origin"):
+            out.append("-webkit-%s:%s" % (k, v))
+    # aspect-ratio is too new: a square from a % width gets a padding of the same %.
+    ar = str(style.get("aspect-ratio", "")).replace(" ", "")
+    w = str(style.get("width", ""))
+    if ar in ("1", "1/1") and w.endswith("%") and "height" not in style:
+        out.append("height:0;padding-top:%s" % w)
+    return ";".join(out), icon_px
+
+
+def picture_element(ctx, el):
+    if not isinstance(el, dict):
+        return ""
+    t = el.get("type")
+    if t == "conditional":
+        if not check_conditions(ctx, el.get("conditions")):
+            return ""
+        return "".join(picture_element(ctx, e) for e in el.get("elements") or [])
+    css, icon_px = element_style(el.get("style"))
+    title = (' title="%s"' % E(el["title"])) if el.get("title") else ""
+    eid = el.get("entity")
+
+    def icon_svg(svg):
+        if icon_px is None:
+            return svg
+        if icon_px <= 0:
+            return ""
+        return svg.replace('class="ic"', 'class="ic" style="width:%gpx;height:%gpx"' % (icon_px, icon_px), 1)
+
+    if t == "icon":
+        inner = icon_svg(ctx.icon(None, el.get("icon")))
+        default = "none"
+    elif t == "state-icon":
+        inner = '<span class="%s">%s</span>' % ("peon" if ctx.is_on(eid) else "", icon_svg(ctx.icon(eid, el.get("icon"))))
+        default = "more-info"
+    elif t == "state-label":
+        inner = E(el.get("prefix", "")) + ctx.state_html(eid, el.get("attribute")) + E(el.get("suffix", ""))
+        default = "none"
+    elif t == "state-badge":
+        inner = '<span class="chip">%s<span class="bs">%s</span></span>' % (ctx.icon(eid), ctx.state_html(eid))
+        default = "none"
+    elif t in ("service-button", "action-button"):
+        svc = el.get("action") or el.get("service") or ""
+        if "." not in svc:
+            return ""
+        dom, name = svc.split(".", 1)
+        act = {"domain": dom, "service": name, "data": el.get("data") or el.get("service_data") or {},
+               "target": el.get("target") or {}}
+        return '<div class="pel-el" style="%s">%s</div>' % (E(css), post_button(ctx, act, E(el.get("title", "")), "pill"))
+    elif t == "image":
+        img = el.get("image") or (("/api/camera_proxy/%s" % el["camera_image"]) if el.get("camera_image") else "")
+        if not img:
+            return ""
+        inner = '<img src="%s" alt="">' % E(ctx.image(img))
+        default = "none"
+    else:
+        return ""  # custom elements can't run here
+    tap = resolve_tap(ctx, el, eid, default=default)
+    if tap and tap[0] == "link" and tap[1] == "#":
+        tap = None
+    if tap:
+        return '<div class="pel-el" style="%s"%s>%s</div>' % (E(css), title, wrap_tap(ctx, tap, inner, "pel-in"))
+    return '<div class="pel-el" style="%s"%s>%s</div>' % (E(css), title, inner)
+
+
+def picture_elements_card(ctx, cfg):
+    if cfg.get("image"):
+        pic = '<img src="%s" alt="">' % E(ctx.image(cfg["image"]))
+    else:
+        pic = entity_img(ctx, cfg.get("camera_image") or cfg.get("entity"))
+    els = "".join(picture_element(ctx, e) for e in cfg.get("elements") or [])
+    cap = ('<span class="pcap">%s</span>' % E(cfg["title"])) if cfg.get("title") else ""
+    return '<div class="card picture pel">%s%s%s</div>' % (pic, els, cap)
+
+
+def entity_ids(items):
+    out = []
+    for e in items or []:
+        eid = e if isinstance(e, str) else (e.get("entity") if isinstance(e, dict) else None)
+        if eid:
+            out.append(eid)
+    return out
+
+
+def history_series(ctx, eids, hours):
+    """[(eid, [(t, state), ...])] for the last `hours`, ending with the current state."""
+    for eid in eids:
+        ctx.st(eid)  # refresh the card when they change
+    hours = float(hours)
+    data = ctx.data(("history", tuple(sorted(eids)), hours), 300) or {}
+    now = ctx.now.timestamp()
+    out = []
+    for eid in eids:
+        rows = list(data.get(eid) or [])
+        cur = ctx.state(eid)
+        rows.append((now, cur))
+        numeric = []
+        for ts, s in rows:
+            try:
+                numeric.append((float(ts), float(s)))
+            except (TypeError, ValueError):
+                numeric.append((float(ts), s))
+        out.append((eid, numeric))
+    return out
+
+
+def is_numeric_entity(ctx, eid):
+    a = ctx.attrs(eid)
+    return bool(a.get("unit_of_measurement") or a.get("state_class")) and "options" not in a
+
+
+STATE_COLORS = {"on": "#ffb74d", "off": "#3a434e", "home": "#ffb74d", "not_home": "#3a434e", "playing": "#ffb74d",
+                "unavailable": "#20262d", "unknown": "#20262d", "open": "#ffb74d", "closed": "#3a434e",
+                "locked": "#3a434e", "unlocked": "#ffb74d", "idle": "#3a434e", "paused": "#7f9fbf"}
+
+
+def state_color(state):
+    if state in STATE_COLORS:
+        return STATE_COLORS[state]
+    return charts.color(int(hashlib.md5(str(state).encode()).hexdigest()[:6], 16))
+
+
+def history_graph_card(ctx, cfg):
+    hours = float(cfg.get("hours_to_show") or 24)
+    ents = cfg.get("entities") or []
+    names = {}
+    for e in ents:
+        if isinstance(e, dict) and e.get("entity") and e.get("name"):
+            names[e["entity"]] = e["name"]
+    eids = entity_ids(ents)
+    series = history_series(ctx, eids, hours)
+    now = ctx.now.timestamp()
+    t0 = now - hours * 3600
+    parts = [card_title(cfg)]
+    by_unit = {}
+    rows = []
+    for i, (eid, pts) in enumerate(series):
+        if is_numeric_entity(ctx, eid):
+            by_unit.setdefault(ctx.unit(eid), []).append((eid, [(t, v) for t, v in pts if isinstance(v, float)]))
+        else:
+            segs = []
+            for j, (ts, s) in enumerate(pts):
+                end = pts[j + 1][0] if j + 1 < len(pts) else now
+                if segs and segs[-1][3] == ctx.tstate(eid, s):
+                    segs[-1] = (segs[-1][0], end, segs[-1][2], segs[-1][3])
+                else:
+                    segs.append((ts, end, state_color(s), ctx.tstate(eid, s)))
+            rows.append((E(names.get(eid) or ctx.name(eid)), segs))
+    ci = 0
+    for unit, group in by_unit.items():
+        lines = []
+        legend = []
+        for eid, pts in group:
+            col = charts.color(ci)
+            ci += 1
+            lines.append((col, pts))
+            legend.append('<span class="lg"><i style="background:%s"></i>%s <b>%s</b></span>' % (
+                col, E(names.get(eid) or ctx.name(eid)), ctx.state_html(eid)))
+        parts.append('<div class="legend">%s</div>%s' % ("".join(legend), charts.line_chart(lines, t0, now, unit)))
+    if rows:
+        parts.append(charts.timeline(rows, t0, now))
+    parts.append(time_axis(ctx, t0, now))
+    return '<div class="card history">%s</div>' % "".join(parts)
+
+
+def time_axis(ctx, t0, t1):
+    def lab(ts):
+        d = ctx.local(datetime.fromtimestamp(ts, timezone.utc))
+        return d.strftime("%H:%M") if t1 - t0 <= 86400 * 1.5 else "%d %s" % (d.day, MONTHS[d.month - 1])
+    return '<div class="taxis"><span>%s</span><span>%s</span><span>%s</span></div>' % (
+        lab(t0), lab((t0 + t1) / 2), "now")
+
+
+def statistics_graph_card(ctx, cfg):
+    days = float(cfg.get("days_to_show") or 30)
+    period = cfg.get("period") or ("5minute" if days <= 1 else "hour" if days <= 3 else "day" if days <= 60 else "month")
+    types = tuple(cfg.get("stat_types") or ["mean", "min", "max"])
+    ents = cfg.get("entities") or []
+    eids = entity_ids(ents)
+    for eid in eids:
+        ctx.st(eid)
+    data = ctx.data(("stats", tuple(eids), period, days, types), 1800) or {}
+    starts = sorted({r.get("start") for eid in eids for r in data.get(eid) or [] if r.get("start") is not None})
+    idx = {s: i for i, s in enumerate(starts)}
+    series = []
+    legend = []
+    for eid in eids:
+        rows = data.get(eid) or []
+        for st in types:
+            vals = [None] * len(starts)
+            for r in rows:
+                if r.get(st) is not None and r.get("start") in idx:
+                    vals[idx[r["start"]]] = float(r[st])
+            if any(v is not None for v in vals):
+                col = charts.color(len(series))
+                series.append((col, vals))
+                label = ctx.name(eid) + ("" if len(types) == 1 else " (%s)" % st)
+                legend.append('<span class="lg"><i style="background:%s"></i>%s</span>' % (col, E(label)))
+    unit = ctx.unit(eids[0]) if eids else ""
+    if cfg.get("chart_type") == "bar":
+        chart = charts.bar_chart(series, unit)
+    else:
+        t0 = (starts[0] / 1000.0) if starts else 0
+        t1 = (starts[-1] / 1000.0) if starts else 1
+        lines = [(c, [(starts[i] / 1000.0, v) for i, v in enumerate(vals) if v is not None]) for c, vals in series]
+        chart = charts.line_chart(lines, t0, t1, unit)
+    axis = ""
+    if starts:
+        def lab(ms):
+            d = ctx.local(datetime.fromtimestamp(ms / 1000.0, timezone.utc))
+            return d.strftime("%H:%M") if period in ("5minute", "hour") and days <= 1 else "%d %s" % (d.day, MONTHS[d.month - 1])
+        axis = '<div class="taxis"><span>%s</span><span></span><span>%s</span></div>' % (lab(starts[0]), lab(starts[-1]))
+    return '<div class="card history">%s<div class="legend">%s</div>%s%s</div>' % (
+        card_title(cfg), "".join(legend), chart, axis)
+
+
+PERIOD_NAMES = {"day": "Today", "week": "This week", "month": "This month", "year": "This year"}
+
+
+def statistic_card(ctx, cfg):
+    eid = cfg.get("entity")
+    stat_type = cfg.get("stat_type") or "change"
+    period = cfg.get("period") or {"calendar": {"period": "day"}}
+    ctx.st(eid)
+    v = ctx.data(("statistic", eid, json.dumps(period, sort_keys=True), stat_type), 600)
+    label = "Selected period"
+    cal = period.get("calendar") if isinstance(period, dict) else None
+    if isinstance(cal, dict) and not cal.get("offset"):
+        label = PERIOD_NAMES.get(cal.get("period"), label)
+    unit = cfg.get("unit") or ctx.unit(eid)
+    val = E(charts.fmt_num(float(v))) if isinstance(v, (int, float)) else "–"
+    if unit:
+        val += "<small> %s</small>" % E(unit)
+    return ('<div class="card sensor"><div class="shead"><span class="sname">%s</span>%s</div>'
+            '<div class="sval">%s</div><div class="sec">%s</div></div>') % (
+        E(ctx.name(eid, cfg.get("name"))), ctx.icon(eid, cfg.get("icon")), val, E(label))
+
+
+def event_time(ev, key):
+    v = ev.get(key) or {}
+    if isinstance(v, str):
+        v = {"dateTime": v} if "T" in v else {"date": v}
+    if v.get("dateTime"):
+        return parse_dt(v["dateTime"]), False
+    if v.get("date"):
+        try:
+            return datetime.strptime(v["date"], "%Y-%m-%d"), True
+        except ValueError:
+            return None, True
+    return None, False
+
+
+def calendar_card(ctx, cfg):
+    ents = cfg.get("entities") or []
+    eids = entity_ids(ents)
+    cols = {}
+    for i, e in enumerate(ents):
+        eid = e if isinstance(e, str) else e.get("entity")
+        cols[eid] = (e.get("color") if isinstance(e, dict) else None) or charts.color(i)
+        ctx.st(eid)
+    events = ctx.data(("calendar", tuple(eids), 14), 900) or []
+    today = ctx.local(ctx.now).date()
+    items = []
+    for ev in events:
+        start, all_day = event_time(ev, "start")
+        if not start:
+            continue
+        day = start.date() if all_day else ctx.local(start).date()
+        end, _ = event_time(ev, "end")
+        if all_day:
+            when = "All day"
+        else:
+            s = ctx.local(start)
+            when = "%02d:%02d" % (s.hour, s.minute)
+            if end:
+                e2 = ctx.local(end)
+                when += "–%02d:%02d" % (e2.hour, e2.minute)
+        if day < today and not (end and (end.date() if all_day else ctx.local(end).date()) > today):
+            continue
+        items.append((max(day, today), 0 if all_day else 1, when, ev))
+    items.sort(key=lambda x: (x[0], x[1], x[2]))
+    out = []
+    last = None
+    for day, _, when, ev in items[:25]:
+        if day != last:
+            delta = (day - today).days
+            label = "Today" if delta == 0 else "Tomorrow" if delta == 1 else "%s %d %s" % (DAYS[day.weekday()], day.day, MONTHS[day.month - 1])
+            out.append('<div class="rsection">%s</div>' % label)
+            last = day
+        out.append('<div class="row cal"><span class="cdot" style="background:%s"></span><span class="rname">%s'
+                   '<span class="rsec">%s · %s</span></span></div>' % (
+                       E(cols.get(ev.get("calendar"), "#4dd0c4")), E(ev.get("summary") or ""), E(when),
+                       E(ctx.name(ev.get("calendar")))))
+    if not out:
+        out.append('<div class="row empty">No events in the next two weeks</div>')
+    return '<div class="card entities">%s%s</div>' % (card_title(cfg), "".join(out))
+
+
+def logbook_message(ctx, eid, state):
+    dom = eid.split(".")[0]
+    if dom == "binary_sensor":
+        return ctx.tstate(eid, state)
+    if state == "on":
+        return "turned on"
+    if state == "off":
+        return "turned off"
+    if state in ("unavailable", "unknown"):
+        return "became " + ctx.tstate(eid, state).lower()
+    return "changed to " + ctx.tstate(eid, state)
+
+
+def logbook_card(ctx, cfg):
+    hours = float(cfg.get("hours_to_show") or 24)
+    target = (cfg.get("target") or {}).get("entity_id") or cfg.get("entities") or []
+    eids = [target] if isinstance(target, str) else entity_ids(target)
+    for eid in eids:
+        ctx.st(eid)
+    rows = ctx.data(("logbook", tuple(eids), hours), 30) or []
+    out = []
+    for r in sorted(rows, key=lambda r: r.get("when") or 0, reverse=True)[:15]:
+        eid = r.get("entity_id")
+        if not eid:
+            continue
+        msg = r.get("message") or logbook_message(ctx, eid, r.get("state"))
+        d = datetime.fromtimestamp(float(r.get("when") or 0), timezone.utc)
+        out.append('<div class="row"><span class="ricon">%s</span><span class="rname">%s <span class="lbmsg">%s</span>'
+                   '<span class="rsec">%s</span></span></div>' % (
+                       ctx.icon(eid, None, r.get("state")), E(r.get("name") or ctx.name(eid)), E(msg), ctx.rel_html(d)))
+    if not out:
+        out.append('<div class="row empty">Nothing in the last %g hours</div>' % hours)
+    return '<div class="card entities">%s%s</div>' % (card_title(cfg), "".join(out))
+
+
+def iframe_card(ctx, cfg):
+    url = cfg.get("url") or ""
+    if not re.match(r"^(https?:)?/", url):
+        return '<div class="card note">Webpage card without a URL</div>'
+    ratio = str(cfg.get("aspect_ratio") or "50%")
+    m = re.match(r"^(\d+(?:\.\d+)?)%$", ratio)
+    if not m:
+        m2 = re.match(r"^(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)$", ratio)
+        ratio = "%.2f%%" % (float(m2.group(2)) / float(m2.group(1)) * 100) if m2 else "50%"
+    return ('<div class="card iframe">%s<div class="ifr" style="padding-top:%s"><iframe src="%s" frameborder="0">'
+            '</iframe></div></div>') % (card_title(cfg), E(ratio), E(url))
+
+
 def fallback_card(ctx, cfg):
     """Custom or unsupported card: show its entities if it has any."""
     t = cfg.get("type", "?")
@@ -985,11 +1656,12 @@ CARDS = {
     "gauge": gauge_card, "alarm-panel": alarm_card, "todo-list": todo_card,
     "shopping-list": lambda c, cfg: todo_card(c, dict(cfg, entity=cfg.get("entity") or "todo.shopping_list")),
     "media-control": media_card, "picture": picture_card, "picture-entity": picture_entity_card,
-    "picture-glance": picture_glance_card,
+    "picture-glance": picture_glance_card, "picture-elements": picture_elements_card,
     "horizontal-stack": lambda c, cfg: stack_card(c, cfg, "horizontal"),
     "vertical-stack": lambda c, cfg: stack_card(c, cfg, "vertical"),
     "grid": grid_card, "conditional": conditional_card, "entity-filter": entity_filter_card,
-    "area": area_card,
+    "area": area_card, "history-graph": history_graph_card, "statistics-graph": statistics_graph_card,
+    "statistic": statistic_card, "calendar": calendar_card, "logbook": logbook_card, "iframe": iframe_card,
 }
 
 
@@ -1102,6 +1774,32 @@ def card_columns(cfg):
         return 12
 
 
+def card_size(cfg):
+    """Rough height in HA's units (about 50px), like Home Assistant's getCardSize, for masonry columns."""
+    t = cfg.get("type") or ""
+    title = 2 if cfg.get("title") else 0
+    ents = cfg.get("entities") or []
+    if t == "tile":
+        return 1 + len(cfg.get("features") or [])
+    if t in ("entities", "logbook", "todo-list", "shopping-list"):
+        return title + max(1, len(ents)) if t == "entities" else title + 4
+    if t == "glance":
+        cols = int(cfg.get("columns") or min(5, max(1, len(ents))))
+        return title + 2 * max(1, -(-len(ents) // cols))
+    if t in ("vertical-stack",):
+        return sum(card_size(c) for c in cfg.get("cards") or [])
+    if t in ("horizontal-stack", "grid"):
+        return max([card_size(c) for c in cfg.get("cards") or []] or [1])
+    if t == "markdown":
+        return title + max(1, len(str(cfg.get("content") or "").split("\n")) // 2)
+    if t in ("heading", "entity", "sensor", "clock", "button", "statistic"):
+        return 2 if t != "sensor" else 3
+    if t in ("history-graph", "statistics-graph"):
+        return title + 4
+    return {"gauge": 4, "weather-forecast": 4, "calendar": 6, "media-control": 3, "alarm-panel": 4,
+            "conditional": 1, "entity-filter": 2}.get(t, 3)
+
+
 def render_view(ctx, view, vid, more=None):
     """Return (layout_html, {card_id: inner_html}, css). `more` opens an entity's panel."""
     cards = {}
@@ -1117,11 +1815,12 @@ def render_view(ctx, view, vid, more=None):
     css = ""
     badges = view.get("badges") or []
     if badges:
-        out.append(slot("vb", {"type": "heading", "heading": "", "badges": badges}, "w12"))
+        out.append(slot("vb", {"type": "heading", "heading": "", "badges": badges, "heading_style": "vbadges"}, "w12"))
     if vtype == "sections":
         secs = [s for s in view.get("sections") or []]
         maxc = int(view.get("max_columns", 4) or 4)
-        n = max(1, len(secs))
+        # Like HA: the column count is capped by the sections' total column_span.
+        n = max(1, sum(max(1, min(3, int(s.get("column_span", 1) or 1))) for s in secs))
         rules = []
         for bp, cols in ((0, 1), (600, 2), (900, 3), (1250, 4)):
             k = max(1, min(cols, maxc, n))
@@ -1139,15 +1838,20 @@ def render_view(ctx, view, vid, more=None):
                 sec_cards.insert(0, {"type": "heading", "heading": sec["title"]})
             for ci, c in enumerate(sec_cards):
                 inner.append(slot("c%s_%d_%d" % (vid, si, ci), c, "w%d" % card_columns(c)))
-            out.append('<div class="section sec%d"><div class="cards">%s</div></div>' % (span, "".join(inner)))
+            mq = screen_query(sec.get("visibility"))
+            out.append('<div class="section sec%d"%s><div class="cards">%s</div></div>' % (
+                span, (' data-mq="%s"' % E(mq)) if mq else "", "".join(inner)))
         layout = '<div class="sections">%s</div>' % "".join(out)
     elif vtype == "panel":
         c = (view.get("cards") or [{}])[0]
         layout = '<div class="panel">%s</div>' % slot("c%s_p" % vid, c, "w12")
     else:
+        # The tablet's script sorts these into columns like HA (shortest column first).
         for ci, c in enumerate(view.get("cards") or []):
-            out.append(slot("c%s_%d" % (vid, ci), c, "m"))
-        layout = '<div class="masonry">%s</div>' % "".join(out)
+            out.append(slot("c%s_%d" % (vid, ci), c, "m").replace(
+                ' id=', ' data-sz="%d" id=' % card_size(c), 1))
+        layout = '<div class="masonry" data-cols="%d">%s</div>' % (
+            max(1, min(4, int(view.get("max_columns", 4) or 4))), "".join(out))
     # Only entities that are on this view get a panel.
     if more and more in ctx.used and more.split(".")[0] in PANEL_DOMAINS:
         panel = light_panel(ctx, more)
@@ -1170,6 +1874,8 @@ def find_view(views, v):
 def render_tabs(ctx, dash, views, cur):
     tabs = []
     for i, view in enumerate(views):
+        if (views[cur] if views else {}).get("subview"):
+            break  # like HA: a subview shows Back and its title, not the tabs
         if view.get("subview") or (view.get("visible") is False):
             continue
         label = E(view.get("title") or "")
@@ -1184,7 +1890,8 @@ def render_tabs(ctx, dash, views, cur):
     if view.get("subview"):
         bp = view.get("back_path")
         href = nav_href(ctx, bp) if bp else "/?d=%s" % dash
-        back = '<a class="tab back" href="%s">%s<span>Back</span></a>' % (E(href), ctx.icon(None, "mdi:arrow-left"))
+        back = '<a class="tab back" href="%s">%s<span>Back</span></a><span class="vtitle">%s</span>' % (
+            E(href), ctx.icon(None, "mdi:arrow-left"), E(view.get("title") or ""))
     if not tabs and not back:
         return ""
     return '<nav class="tabs">%s%s</nav>' % (back, "".join(tabs))

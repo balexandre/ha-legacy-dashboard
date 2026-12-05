@@ -24,7 +24,18 @@ import render
 
 LOG = logging.getLogger("legacy")
 APP_DIR = Path(__file__).parent
-TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HA_TOKEN", "")
+S6_ENV = Path("/run/s6/container_environment")
+
+
+def env(name, default=""):
+    """Read a variable; s6-overlay keeps the container's env in S6_ENV, not in ours."""
+    if os.environ.get(name):
+        return os.environ[name]
+    p = S6_ENV / name
+    return p.read_text().strip() if p.is_file() else default
+
+
+TOKEN = env("SUPERVISOR_TOKEN") or env("HA_TOKEN")
 CORE_WS = os.environ.get("CORE_WS", "ws://supervisor/core/websocket")
 CORE_HTTP = os.environ.get("CORE_HTTP", "http://supervisor/core")
 PORT = int(os.environ.get("PORT", "8124"))
@@ -59,7 +70,7 @@ class Hass:
         self.template_subs = {}
         self.lovelace = {}
         self.mdi = json.loads((APP_DIR / "mdi.json").read_text())
-        self.tz = ZoneInfo(os.environ.get("TZ") or "Europe/Copenhagen")
+        self.tz = ZoneInfo(env("TZ") or "UTC")
         self.used = set()
         self.actions = {}
         self.images = {}
@@ -176,6 +187,10 @@ class Hass:
         await self.subscribe({"type": "subscribe_events", "event_type": "lovelace_updated"}, self._on_lovelace)
         await self.subscribe({"type": "subscribe_events", "event_type": "entity_registry_updated"},
                              lambda e: asyncio.ensure_future(self._load_registry()))
+        try:
+            self.tz = ZoneInfo((await self.call({"type": "get_config"})).get("time_zone") or "UTC")
+        except Exception as e:  # noqa: BLE001
+            LOG.warning("time zone: %s", e)
         states = await self.call({"type": "get_states"})
         self.states = {s["entity_id"]: self._slim(s) for s in states}
         await self._load_registry()

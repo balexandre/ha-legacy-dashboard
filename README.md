@@ -1,0 +1,156 @@
+# Old Tablet Dashboard Support for Home Assistant
+
+Turn an old iPad or Android tablet into a Home Assistant wall or kitchen display.
+
+The current Home Assistant frontend needs a modern browser. An iPad stuck on
+iOS 12 (or older), or an Android 4.x tablet, gets *"This browser is no longer
+supported"*. The companion app shows the same message because it uses the same
+old web engine. These devices still have good screens, so this project gives
+them a dashboard again.
+
+## What it does
+
+**Legacy Dashboard** is a Home Assistant app (add-on). It reads a normal
+dashboard that you build in Home Assistant, renders it **on the server** as
+plain HTML, and serves it on its own port (`8124` by default).
+
+- You design the dashboard in Home Assistant as usual, from any modern browser.
+- The tablet only needs HTML forms, flexbox CSS and ES5 JavaScript.
+- Buttons are ordinary `<form method="post">` submits, so they work everywhere,
+  even with JavaScript off.
+- A small ES5 script adds live updates. It listens on Server-Sent Events (with
+  polling as a fallback) and swaps only the cards that changed.
+- The page reloads itself when you edit the dashboard in Home Assistant.
+
+It does **not** try to run the full Home Assistant frontend. There's no
+more-info dialog, no editor and no history graphs, just the cards you put on
+the dashboard.
+
+```
+Home Assistant  --websocket-->  Legacy Dashboard app  --plain HTML-->  old tablet
+(dashboard config, states)      (renders on server)    <--form POST--
+```
+
+## Target browsers
+
+| Device | Browser | Status |
+| --- | --- | --- |
+| iPad on iOS 9-12 | Safari, home-screen web app | Target (first real device: iPad Air on iOS 12.5) |
+| Android 4.4+ | Chrome / WebView / stock browser | Target (not yet tested on a real device) |
+| Anything newer | Any | Works |
+
+The constraints that drive the design are:
+
+- **JavaScript:** ES5 only. No arrow functions, `let`/`const`, template strings,
+  `Promise` or `fetch`; it uses `XMLHttpRequest` and `EventSource` instead.
+- **CSS:** flexbox with `-webkit-` prefixes. No CSS grid, custom properties,
+  flex `gap` or `clamp()`.
+- **Dates:** all date maths happens on the server, because old engines parse
+  ISO dates inconsistently.
+- **TLS:** serve over plain HTTP on your LAN. Old devices often can't validate
+  modern certificates.
+
+## Installation
+
+1. In Home Assistant, go to **Settings → Apps → App store**, open the **⋮**
+   menu, choose **Repositories** and add:
+   `https://github.com/balexandre/ha-old-tablet-dashboard-support`
+2. Install **Legacy Dashboard**. Home Assistant builds it on your device, which
+   takes a minute or two.
+3. On the app's **Configuration** tab, list the dashboards it may show (their
+   URL paths):
+
+   ```yaml
+   dashboards:
+     - dashboard-kitchen
+   language: en
+   ```
+
+4. Start the app, then open `http://<your-home-assistant>:8124/` on the tablet.
+   Other dashboards from the list open with `/?d=<url_path>`, and views with
+   `&v=<view path>`.
+
+### Make a dashboard for the tablet
+
+Create a new dashboard in **Settings → Dashboards** and build it with the
+core cards listed below. Custom cards can't run on an old browser. They fall
+back to a plain list of their entities, or a short note. See
+[`examples/kitchen.yaml`](examples/kitchen.yaml) for a starting point.
+
+### Tablet tips
+
+**iPad:** open the page in Safari and choose **Share → Add to Home Screen**, so
+it opens full screen. Set **Settings → Display & Brightness → Auto-Lock** to
+**Never**, and use **Guided Access** (Settings → Accessibility) to lock the
+iPad to the dashboard.
+
+**Android:** use the built-in browser or a kiosk browser app. Add the page to
+the home screen and keep the screen on while charging (Developer options →
+*Stay awake*).
+
+## Supported cards
+
+| Card | Notes |
+| --- | --- |
+| `tile`, `button`, `entity`, `sensor` | Tapping toggles lights, switches, fans and so on, or runs the card's `tap_action` |
+| `entities`, `glance` | Toggles, scene/script buttons, sections, dividers, weblinks, `secondary_info` |
+| `heading` | With entity badges |
+| `markdown` | Templates are rendered live by Home Assistant |
+| `clock` | Updated on the tablet every second |
+| `weather-forecast` | Current conditions plus daily or hourly forecast |
+| `todo-list`, `shopping-list` | Add items, tick them off, clear completed |
+| `light`, `thermostat`, `gauge`, `alarm-panel`, `media-control` | Simple versions |
+| `picture`, `picture-entity`, `picture-glance` | Images go through the app (camera snapshots too) |
+| `horizontal-stack`, `vertical-stack`, `grid`, `conditional`, `entity-filter`, `area` | |
+
+Views of type `sections`, `masonry` and `panel` are supported, including view
+badges, tabs and subviews. Card and section `visibility` conditions based on
+states work; screen and user conditions are treated as visible. Entity states
+are translated with Home Assistant's own translations, and icons come from
+Material Design Icons (bundled).
+
+`tap_action` supports `toggle`, `perform-action` (`call-service`), `navigate`
+(within the allowed dashboards) and `url`. `more-info` falls back to toggle for
+entities that can be toggled.
+
+## Security
+
+The page has **no login**. Anyone who can reach port 8124 can see the listed
+dashboards and press their buttons. The app only runs actions that appear on
+those dashboards: every button posts an id that the server looks up from what
+it rendered, so a client can't call arbitrary services. Keep the port on your
+LAN or VPN; don't forward it to the internet.
+
+## Development
+
+The app is plain Python (aiohttp) with no build step:
+
+- `legacy_dashboard/app/server.py`: websocket client, caches, HTTP endpoints
+- `legacy_dashboard/app/render.py`: Lovelace config to HTML
+- `legacy_dashboard/app/static/`: ES5 script and CSS
+- `tools/build_icons.py`: regenerates the bundled icon map from `@mdi/js`
+
+To run it against a Home Assistant instance from your computer, use a
+long-lived access token:
+
+```bash
+docker build -t legacy-dashboard --build-arg BUILD_FROM=alpine:3.22 legacy_dashboard
+```
+
+```bash
+docker run --rm -p 8124:8124 \
+  -e HA_TOKEN=<long-lived token> \
+  -e CORE_WS=ws://homeassistant.local:8123/api/websocket \
+  -e CORE_HTTP=http://homeassistant.local:8123 \
+  -e DASHBOARDS=dashboard-kitchen \
+  -e TZ=Europe/Copenhagen \
+  -v "$PWD/legacy_dashboard/app:/app" legacy-dashboard
+```
+
+The page and script are reloaded on every request, so edits to `static/` show
+up right away. Restart the container after changing Python files.
+
+## License
+
+[MIT](LICENSE). Bundled icons are from
+[Material Design Icons](https://pictogrammers.com/library/mdi/) (Apache 2.0).

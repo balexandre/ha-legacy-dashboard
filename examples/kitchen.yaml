@@ -1,0 +1,58 @@
+# Example tablet dashboard. Create a dashboard in Settings -> Dashboards,
+# open it, choose Edit -> (three dots) -> Raw configuration editor, paste this
+# and replace the entity ids with your own. Only core cards are used, so it
+# looks the same in Home Assistant and on the old tablet.
+title: Kitchen
+views:
+  - title: Kitchen
+    path: kitchen
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: clock
+            clock_size: large
+            grid_options:
+              columns: full
+          - type: weather-forecast
+            entity: weather.home
+            forecast_type: daily
+            grid_options:
+              columns: full
+          - type: tile
+            entity: sensor.kitchen_temperature
+            name: Kitchen
+          - type: tile
+            entity: sensor.kitchen_humidity
+            name: Humidity
+      - type: grid
+        cards:
+          - type: heading
+            heading: Lights
+            icon: mdi:lightbulb-group
+          - type: tile
+            entity: light.kitchen
+          - type: tile
+            entity: light.dining_table
+          - type: button
+            name: Relax
+            icon: mdi:sofa
+            tap_action:
+              action: perform-action
+              perform_action: scene.turn_on
+              target:
+                entity_id: scene.kitchen_relax
+          - type: markdown
+            content: >-
+              {{ states('sensor.dishwasher_status') | capitalize }}, the next
+              bin pickup is {{ states('sensor.next_bin_pickup') }}.
+      - type: grid
+        cards:
+          - type: heading
+            heading: Shopping list
+            icon: mdi:cart-outline
+          - type: todo-list
+            entity: todo.shopping_list
+            grid_options:
+              columns: full

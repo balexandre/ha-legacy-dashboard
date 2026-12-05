@@ -92,7 +92,7 @@ the home screen and keep the screen on while charging (Developer options →
 
 | Card | Notes |
 | --- | --- |
-| `tile`, `button`, `entity`, `sensor` | Tapping toggles switches, fans and so on, or runs the card's `tap_action`. On light tiles the icon toggles and the rest opens a light panel (brightness, white temperature, colours). Tile `color` tints the icon, border and background |
+| `tile`, `button`, `entity`, `sensor` | Tapping toggles switches, fans and so on, or runs the card's `tap_action`. On light tiles the icon toggles and the rest opens a light panel (brightness, white temperature, colours). Tile `color` tints the icon, border and background. Tile features `media-player-playback` and `media-player-volume-buttons`/`-slider` become button rows |
 | `entities`, `glance` | Toggles, scene/script buttons, sections, dividers, weblinks, `secondary_info` |
 | `heading` | With entity badges |
 | `markdown` | Templates are rendered live by Home Assistant |

@@ -485,6 +485,10 @@ async def do(request):
             return web.json_response({"ok": False, "error": "unknown action"}, status=400)
         raise web.HTTPSeeOther(request.headers.get("Referer") or "/")
     data = dict(act.get("data") or {})
+    if act.get("volume_delta") is not None:
+        eid = (act.get("target") or {}).get("entity_id")
+        cur = ((hass.states.get(eid) or {}).get("attributes") or {}).get("volume_level") or 0
+        data["volume_level"] = round(min(1.0, max(0.0, float(cur) + float(act["volume_delta"]))), 2)
     if act.get("form_field"):
         value = (form.get(act["form_field"]) or "").strip()
         if not value:

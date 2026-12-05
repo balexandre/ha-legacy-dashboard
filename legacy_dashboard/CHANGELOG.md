@@ -25,3 +25,10 @@
 - Buttons wrap a styled span, because old WebKit can't lay out a `<button>` as
   a flex box; long states no longer overflow tiles.
 - `<ha-alert>` in markdown cards is styled.
+
+## 0.1.4
+
+- Tile features `media-player-playback` (previous, play/pause, next) and
+  `media-player-volume-buttons` / `media-player-volume-slider` (− and + with
+  the volume in between; quick repeated taps add up).
+- Media players show the current title and artist while playing.

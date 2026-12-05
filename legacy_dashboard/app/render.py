@@ -278,6 +278,8 @@ class Ctx:
             text += " · %s %s" % (a["temperature"], a.get("temperature_unit", ""))
         if dom == "cover" and a.get("current_position") is not None and s == "open":
             text += " · %s%%" % a["current_position"]
+        if dom == "media_player" and s in ("playing", "paused") and a.get("media_title"):
+            text += " · " + " – ".join(x for x in (a.get("media_title"), a.get("media_artist")) if x)
         return E(text)
 
     def rel_html(self, d):
@@ -489,6 +491,17 @@ def tile_card(ctx, cfg):
     text = '<span class="txt"><span class="nm">%s</span>%s</span>' % (E(ctx.name(eid, cfg.get("name"))), state)
     cls = "card tile d-%s%s%s%s" % (dom, " on" if on else "", " vert" if cfg.get("vertical") else "",
                                     " colored" if card_style else "")
+    feats = tile_features(ctx, cfg, eid)
+    if feats:
+        # Controls under the tile; the top row only keeps the light split.
+        st = (' style="%s"' % card_style) if card_style else ""
+        if dom in PANEL_DOMAINS:
+            itap = resolve_tap(ctx, cfg, eid, "icon_tap_action", "toggle")
+            row = (wrap_tap(ctx, itap, icon, "ticon") if itap else icon) + \
+                '<a class="tbody" href="%s">%s</a>' % (E(ctx.more_href(eid)), text)
+        else:
+            row = icon + text
+        return '<div class="%s has-feat"%s><div class="trow">%s</div>%s</div>' % (cls, st, row, feats)
     if dom in PANEL_DOMAINS and (cfg.get("tap_action") or {}).get("action", "more-info") == "more-info":
         # Like HA: the icon toggles, the rest opens the light's panel.
         itap = resolve_tap(ctx, cfg, eid, "icon_tap_action", "toggle")
@@ -501,6 +514,51 @@ def tile_card(ctx, cfg):
     if tap is None and (dom in TOGGLE_DOMAINS or dom in RUN_DOMAINS):
         tap = resolve_tap(ctx, cfg, eid, "icon_tap_action", "toggle")
     return wrap_tap(ctx, tap, inner, cls, card_style)
+
+
+MP_PAUSE, MP_PREVIOUS, MP_NEXT, MP_PLAY = 1, 16, 32, 16384
+
+
+def tile_features(ctx, cfg, eid):
+    """HA tile features that make sense without JavaScript, as rows of buttons."""
+    if not eid or ctx.state(eid) == "unavailable":
+        return ""
+    a = ctx.attrs(eid)
+    st = ctx.state(eid)
+    sf = int(a.get("supported_features") or 0)
+    target = {"entity_id": eid}
+    rows = []
+    for f in cfg.get("features") or []:
+        ftype = f.get("type") if isinstance(f, dict) else None
+        if ftype == "media-player-playback":
+            btns = []
+            if sf & MP_PREVIOUS:
+                btns.append(post_button(ctx, {"domain": "media_player", "service": "media_previous_track", "target": target},
+                                        ctx.icon(None, "mdi:skip-previous"), "fbtn"))
+            if st == "playing" and sf & MP_PAUSE:
+                btns.append(post_button(ctx, {"domain": "media_player", "service": "media_pause", "target": target},
+                                        ctx.icon(None, "mdi:pause"), "fbtn"))
+            elif sf & MP_PLAY:
+                btns.append(post_button(ctx, {"domain": "media_player", "service": "media_play", "target": target},
+                                        ctx.icon(None, "mdi:play"), "fbtn"))
+            if sf & MP_NEXT:
+                btns.append(post_button(ctx, {"domain": "media_player", "service": "media_next_track", "target": target},
+                                        ctx.icon(None, "mdi:skip-next"), "fbtn"))
+            if btns:
+                rows.append('<div class="frow">%s</div>' % "".join(btns))
+        elif ftype in ("media-player-volume-buttons", "media-player-volume-slider"):
+            vol = a.get("volume_level")
+            if vol is None:
+                continue
+            step = float(f.get("step") or 5) / 100.0
+            # The server adds the step to the volume at the moment of the tap,
+            # so quick repeated taps keep adding up.
+            down = {"domain": "media_player", "service": "volume_set", "volume_delta": -step, "target": target}
+            up = {"domain": "media_player", "service": "volume_set", "volume_delta": step, "target": target}
+            rows.append('<div class="frow">%s<span class="fval">%d%%</span>%s</div>' % (
+                post_button(ctx, down, ctx.icon(None, "mdi:volume-minus"), "fbtn"),
+                round(float(vol) * 100), post_button(ctx, up, ctx.icon(None, "mdi:volume-plus"), "fbtn")))
+    return '<div class="tfeat">%s</div>' % "".join(rows) if rows else ""
 
 
 def button_card(ctx, cfg):

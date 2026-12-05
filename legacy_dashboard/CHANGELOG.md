@@ -32,3 +32,8 @@
   `media-player-volume-buttons` / `media-player-volume-slider` (− and + with
   the volume in between; quick repeated taps add up).
 - Media players show the current title and artist while playing.
+
+## 0.1.5
+
+- Links (light panel, tabs, navigation) open in the same page. In an iOS
+  home-screen web app they used to open in Safari.

@@ -151,6 +151,20 @@
     });
   }, true);
 
+  /* ---- links: stay in the page ----
+   * In a home-screen web app (iOS "Add to Home Screen"), iOS opens plain links
+   * in Safari instead of the app. Follow our own links by setting location. */
+  document.addEventListener('click', function (ev) {
+    if (ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey) { return; }
+    var a = ev.target;
+    while (a && a.tagName !== 'A') { a = a.parentNode; }
+    if (!a || a.getAttribute('target')) { return; }
+    var href = a.getAttribute('href');
+    if (!href || href.charAt(0) !== '/' || href.charAt(1) === '/') { return; }
+    ev.preventDefault();
+    location.href = href;
+  }, false);
+
   tick();
   setInterval(tick, 1000);
   startEvents();

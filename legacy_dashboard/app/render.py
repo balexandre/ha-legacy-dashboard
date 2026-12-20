@@ -967,6 +967,9 @@ def markdown_card(ctx, cfg):
         return ""
     body = re.sub(r'(<img[^>]*\ssrc=")(/[^"]*)"', lambda m: '%s%s"' % (m.group(1), E(ctx.image(html.unescape(m.group(2))))),
                   ctx.d.markdown(rendered))
+    for em, col in (("🟢", "#4caf50"), ("🟠", "#ff9800"), ("🔴", "#f44336")):
+        if em in body:
+            body = body.replace(em, '<span style="display:inline-block;width:10px;height:10px;border-radius:50%%;background:%s;vertical-align:middle;margin-right:4px;"></span>' % col)
     return '<div class="card markdown%s">%s<div class="md">%s</div></div>' % (
         " plain" if cfg.get("text_only") else "", card_title(cfg), body)
 
@@ -1825,6 +1828,246 @@ def m3_volume_card(ctx, cfg, eid):
         " on" if on else "", icon, E(cfg.get("name") or ctx.name(eid)), E(sub or ""), vol)
 
 
+def tidewise_card(ctx, cfg):
+    """Render custom:tidewise-card (UKHO tide sensor + optional marine/weather entities)."""
+    eid = cfg.get("ukho_entity") or cfg.get("tide_entity") or cfg.get("entity")
+    if not eid or not ctx.st(eid):
+        return '<div class="card note">%s</div>' % E(cfg.get("title") or "Tide data unavailable")
+    st = ctx.st(eid)
+    attrs = st.get("attributes") or {}
+    title = cfg.get("title") or ctx.name(eid)
+    state = str(st.get("state") or "")
+    show_state = state not in ("", "unknown", "unavailable")
+
+    def _fmt_time(ts):
+        if not ts:
+            return ""
+        s = str(ts)
+        return s[11:16] if len(s) >= 16 else s
+
+    # Header with optional status badge
+    sl = state.lower()
+    if "ris" in sl or "incom" in sl or "flood" in sl:
+        badge_bg, badge_fg = "rgba(0,188,212,0.22)", "#4dd0e1"
+        arrow = "↗ "
+    elif "fall" in sl or "outgo" in sl or "ebb" in sl:
+        badge_bg, badge_fg = "rgba(255,152,0,0.22)", "#ffb74d"
+        arrow = "↘ "
+    else:
+        badge_bg, badge_fg = "rgba(255,255,255,0.14)", "#ffffff"
+        arrow = ""
+
+    badge = (
+        '<span style="background:%s;color:%s;padding:3px 10px;border-radius:12px;'
+        'font-size:12px;font-weight:600;white-space:nowrap;">%s%s</span>'
+        % (badge_bg, badge_fg, arrow, E(state))
+    ) if show_state else ""
+
+    header = (
+        '<div style="display:-webkit-flex;display:flex;-webkit-justify-content:space-between;'
+        'justify-content:space-between;-webkit-align-items:center;align-items:center;'
+        'margin-bottom:10px;">'
+        '<div style="font-size:17px;font-weight:600;letter-spacing:0.2px;">%s</div>%s'
+        '</div>' % (E(title), badge)
+    )
+
+    # High / Low tide 2-column strip
+    def _tide_box(label, accent, h, ts, countdown):
+        if not (h or ts or countdown):
+            return ""
+        sub_parts = [p for p in (_fmt_time(ts), "in %s" % countdown if countdown else "") if p]
+        sub = " · ".join(sub_parts)
+        return (
+            '<td style="width:50%%;padding:0 4px;vertical-align:top;">'
+            '<div style="background:rgba(255,255,255,0.07);border-left:3px solid %s;'
+            'border-radius:8px;padding:8px 10px;">'
+            '<div style="font-size:11px;opacity:0.75;text-transform:uppercase;letter-spacing:0.5px;">%s</div>'
+            '<div style="font-size:22px;font-weight:700;margin:2px 0;">%s</div>'
+            '<div style="font-size:12px;opacity:0.85;">%s</div>'
+            '</div></td>'
+            % (accent, E(label), E(h or "—"), E(sub))
+        )
+
+    high_box = _tide_box(
+        "▲ High tide", "#4fc3f7",
+        attrs.get("next_high_tide_height"),
+        attrs.get("next_high_tide_at"),
+        attrs.get("next_high_tide_in"),
+    )
+    low_box = _tide_box(
+        "▼ Low tide", "#81c784",
+        attrs.get("next_low_tide_height"),
+        attrs.get("next_low_tide_at"),
+        attrs.get("next_low_tide_in"),
+    )
+    tides_html = ""
+    if high_box or low_box:
+        tides_html = (
+            '<table style="width:100%%;border-collapse:collapse;margin:0 -4px;"><tr>%s%s</tr></table>'
+            % (high_box, low_box)
+        )
+
+    # Compact marine & weather pills
+    pills = []
+    for key, label in (
+        ("surf_height_entity", "Waves"),
+        ("water_temperature_entity", "Sea"),
+        ("weather_entity", "Weather"),
+    ):
+        oeid = cfg.get(key)
+        if oeid and ctx.st(oeid):
+            pills.append(
+                '<span style="display:inline-block;background:rgba(255,255,255,0.08);'
+                'border-radius:8px;padding:4px 10px;margin:8px 6px 0 0;font-size:12px;">'
+                '<span style="opacity:0.7;">%s:</span> <strong>%s</strong></span>'
+                % (E(label), ctx.value_html(oeid))
+            )
+    pills_html = ('<div>%s</div>' % "".join(pills)) if pills else ""
+
+    return (
+        '<div class="card" style="padding:14px 16px;">%s%s%s</div>'
+        % (header, tides_html, pills_html)
+    )
+
+
+def shortcut_card(ctx, cfg):
+    """Render HA's `shortcut` card/badge as a clean clickable navigation button."""
+    label = cfg.get("label") or cfg.get("text") or cfg.get("name") or "Shortcut"
+    icon = ctx.icon(override=cfg.get("icon")) if cfg.get("icon") else ""
+    tap = resolve_tap(ctx, cfg, None)
+    inner = (
+        '<div style="display:-webkit-flex;display:flex;-webkit-justify-content:space-between;'
+        'justify-content:space-between;-webkit-align-items:center;align-items:center;'
+        'padding:10px 14px;">'
+        '<div style="display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;font-size:14px;font-weight:600;">'
+        '%s<span>%s</span></div>'
+        '<span style="opacity:0.6;font-size:18px;line-height:1;">›</span>'
+        '</div>' % (('<span style="margin-right:8px;opacity:0.85;">%s</span>' % icon) if icon else "", E(label))
+    )
+    return wrap_tap(ctx, tap, inner, "card")
+
+
+def apexcharts_card(ctx, cfg):
+    """Render custom:apexcharts-card using the built-in history-graph SVG renderer."""
+    series = cfg.get("series") or []
+    entities = []
+    for s in series:
+        if isinstance(s, dict) and s.get("entity"):
+            ent = {"entity": s["entity"]}
+            if s.get("name"):
+                ent["name"] = s["name"]
+            entities.append(ent)
+    if not entities:
+        return '<div class="card note">custom:apexcharts-card has no series</div>'
+
+    span = str(cfg.get("graph_span") or "24h").strip().lower()
+    hours = 24
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*(m|min|h|hr|d|day|w)?$", span)
+    if m:
+        val = float(m.group(1))
+        unit = (m.group(2) or "h")[0]
+        hours = val / 60.0 if unit == "m" else val * 24 if unit == "d" else val * 168 if unit == "w" else val
+
+    hdr = cfg.get("header") if isinstance(cfg.get("header"), dict) else {}
+    title = hdr.get("title") or cfg.get("title") or ""
+    return history_graph_card(ctx, {
+        "type": "history-graph",
+        "title": title,
+        "entities": entities,
+        "hours_to_show": max(1, int(round(hours))),
+    })
+
+
+def energy_distribution_card(ctx, cfg):
+    """Render energy-distribution as a 4-box live power summary card."""
+    items = [
+        ("Solar", "#66bb6a", "sensor.solax_snmn3zvyur_ac_output_power"),
+        ("Grid", "#ef5350", "sensor.hypervolt_grid_power"),
+        ("House", "#ffb74d", "sensor.hypervolt_house_power"),
+        ("EV", "#4fc3f7", "sensor.hypervolt_ev_power"),
+    ]
+    cells = []
+    for label, accent, eid in items:
+        if ctx.st(eid):
+            cells.append(
+                '<td style="width:25%%;padding:0 4px;vertical-align:top;">'
+                '<div style="background:rgba(255,255,255,0.07);border-top:3px solid %s;'
+                'border-radius:8px;padding:8px 10px;text-align:center;">'
+                '<div style="font-size:11px;opacity:0.75;text-transform:uppercase;letter-spacing:0.5px;">%s</div>'
+                '<div style="font-size:18px;font-weight:700;margin-top:4px;">%s</div>'
+                '</div></td>'
+                % (accent, E(label), ctx.value_html(eid))
+            )
+    if not cells:
+        return ""
+    title = cfg.get("title") or "Energy Flow"
+    return (
+        '<div class="card" style="padding:14px 16px;">'
+        '<div style="font-size:15px;font-weight:600;margin-bottom:10px;">%s</div>'
+        '<table style="width:100%%;border-collapse:collapse;margin:0 -4px;"><tr>%s</tr></table>'
+        '</div>' % (E(title), "".join(cells))
+    )
+
+
+_RSS_CACHE = {}
+
+
+def rss_news_card(ctx, cfg):
+    """Render custom:rss-news-card by fetching and caching the RSS feed server-side."""
+    import time
+    import urllib.request
+    import xml.etree.ElementTree as ET
+
+    url = cfg.get("feed_url") or cfg.get("url")
+    title = cfg.get("title") or "News"
+    max_items = int(cfg.get("max_items") or 8)
+    if not url:
+        return '<div class="card note">No RSS feed_url configured</div>'
+
+    now = time.time()
+    cached = _RSS_CACHE.get(url)
+    if cached and (now - cached[0]) < 600:
+        items = cached[1]
+    else:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "ha-legacy-dashboard/0.4"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = resp.read()
+            root = ET.fromstring(data)
+            items = []
+            for el in root.findall(".//item")[:20]:
+                t = (el.findtext("title") or "").strip()
+                link = (el.findtext("link") or "").strip()
+                pub = (el.findtext("pubDate") or "").strip()
+                if t:
+                    items.append((t, link, pub))
+            _RSS_CACHE[url] = (now, items)
+        except Exception as e:
+            items = cached[1] if cached else []
+            if not items:
+                return '<div class="card note">%s: %s</div>' % (E(title), E(str(e)))
+
+    rows = []
+    for t, link, pub in items[:max_items]:
+        pub_short = pub[:16] if pub else ""
+        meta = ('<div style="font-size:11px;opacity:0.65;margin-top:2px;">%s</div>' % E(pub_short)) if pub_short else ""
+        inner = (
+            '<div style="padding:9px 12px;border-bottom:1px solid rgba(255,255,255,0.08);">'
+            '<div style="font-size:14px;font-weight:500;line-height:1.3;">%s</div>%s</div>'
+            % (E(t), meta)
+        )
+        if link:
+            rows.append('<a href="%s" target="_blank" style="color:inherit;text-decoration:none;display:block;">%s</a>' % (E(link), inner))
+        else:
+            rows.append(inner)
+
+    return (
+        '<div class="card" style="padding:12px 14px;">'
+        '<div style="font-size:16px;font-weight:600;margin-bottom:6px;">%s</div>%s</div>'
+        % (E(title), "".join(rows))
+    )
+
+
 CARDS = {
     "tile": tile_card, "button": button_card, "entities": entities_card, "glance": glance_card,
     "sensor": sensor_card, "entity": entity_card, "heading": heading_card, "markdown": markdown_card,
@@ -1839,7 +2082,9 @@ CARDS = {
     "area": area_card, "history-graph": history_graph_card, "statistics-graph": statistics_graph_card,
     "statistic": statistic_card, "calendar": calendar_card, "logbook": logbook_card, "iframe": iframe_card,
     "custom:m3-chip-buttons-card": m3_chips_card, "custom:m3-heading-card": m3_heading_card,
-    "custom:m3-media-card": m3_media_card,
+    "custom:m3-media-card": m3_media_card, "custom:tidewise-card": tidewise_card,
+    "custom:apexcharts-card": apexcharts_card, "energy-distribution": energy_distribution_card,
+    "custom:rss-news-card": rss_news_card, "shortcut": shortcut_card,
 }
 
 

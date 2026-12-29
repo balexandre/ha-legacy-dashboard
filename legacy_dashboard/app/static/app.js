@@ -224,7 +224,9 @@
     if (hasClass(f, 'busy')) { return; }
     addClass(f, 'busy');
     var input = f.querySelector('input[type=text]');
-    xhr('POST', '/do', encodeForm(f), function (status) {
+    /* The fields go in the URL too: some old WebKit browsers lose the XHR body. */
+    var data = encodeForm(f);
+    xhr('POST', '/do?' + data, data, function (status) {
       rmClass(f, 'busy');
       if (status !== 200) { addClass(f, 'err'); setTimeout(function () { rmClass(f, 'err'); }, 1500); }
       if (input && status === 200) { input.value = ''; input.blur(); }

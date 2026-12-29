@@ -608,7 +608,7 @@ async def events(request):
 
 async def do(request):
     hass = request.app["hass"]
-    form = await request.post()
+    form = await request.post() or request.query
     aid = form.get("a", "")
     act = hass.actions.get(aid)
     if act is None:

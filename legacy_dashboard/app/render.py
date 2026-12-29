@@ -217,10 +217,29 @@ class Ctx:
         return d.astimezone(self.d.tz)
 
     def name(self, eid, override=None):
+        if isinstance(override, (dict, list)):
+            override = self.composed_name(eid, override)
         if override:
             return override
         a = self.attrs(eid)
         return a.get("friendly_name") or eid
+
+    def composed_name(self, eid, items):
+        """HA's structured names: {"type": "area"} or a list of such items."""
+        reg = self.reg(eid)
+        out = []
+        for it in items if isinstance(items, list) else [items]:
+            kind = it.get("type") if isinstance(it, dict) else None
+            if kind == "text":
+                out.append(it.get("text"))
+            elif kind == "area":
+                out.append(self.d.area_names.get(self.d.entity_area(eid)))
+            elif kind == "device":
+                dev = self.d.devices.get(reg.get("device_id")) or {}
+                out.append(dev.get("name_by_user") or dev.get("name"))
+            elif kind == "entity":
+                out.append(reg.get("name") or reg.get("original_name"))
+        return " ".join(str(x) for x in out if x)
 
     def unit(self, eid):
         return self.attrs(eid).get("unit_of_measurement") or ""
@@ -800,7 +819,7 @@ def button_card(ctx, cfg):
             ic = ic.replace('class="ic"', 'class="ic" style="width:%s;height:%s"' % (ih, ih), 1)
         parts.append('<span class="bicon">%s</span>' % ic)
     if cfg.get("show_name", True):
-        nm = cfg.get("name") or (ctx.name(eid) if eid else "")
+        nm = ctx.name(eid, cfg.get("name")) if eid else (cfg.get("name") or "")
         parts.append('<span class="nm">%s</span>' % E(nm))
     if cfg.get("show_state") and eid:
         parts.append('<span class="sec">%s</span>' % ctx.state_html(eid))
@@ -835,7 +854,7 @@ def entity_row(ctx, row, state_color=False):
     if rtype in ("button", "call-service") or (rtype is None and "entity" not in row):
         tap = resolve_tap(ctx, row, row.get("entity"), default="toggle")
         inner = '<span class="ricon">%s</span><span class="rname">%s</span><span class="rstate">%s</span>' % (
-            ctx.icon(row.get("entity"), row.get("icon")), E(row.get("name") or ctx.name(row.get("entity"))),
+            ctx.icon(row.get("entity"), row.get("icon")), E(ctx.name(row.get("entity"), row.get("name"))),
             E(row.get("action_name", "Run")))
         return wrap_tap(ctx, tap, inner, "row")
     eid = row.get("entity")
@@ -1684,7 +1703,7 @@ def m3_chip(ctx, b):
     parts = []
     if b.get("show_icon", True) and (b.get("icon") or eid):
         parts.append(ctx.icon(eid, b.get("icon")))
-    name = b.get("name") or (ctx.name(eid) if eid else "")
+    name = ctx.name(eid, b.get("name")) if eid else (b.get("name") or "")
     if name:
         parts.append('<span class="bn">%s</span>' % E(name))
     if b.get("show_state", True) and eid:
@@ -1800,7 +1819,7 @@ def m3_media_card(ctx, cfg):
             on = pst in ("playing", "paused")
             chips.append('<span class="chip m3c%s%s">%s<span class="bn">%s</span></span>' % (
                 " on" if pst == "playing" else "", " cur" if p["entity"] == eid and on else "",
-                ctx.icon(p["entity"], p.get("icon")), E(p.get("name") or ctx.name(p["entity"]))))
+                ctx.icon(p["entity"], p.get("icon")), E(ctx.name(p["entity"], p.get("name")))))
         rooms = '<div class="m3rooms">%s</div>' % "".join(chips)
     return '<div class="card m3media%s">%s%s<div class="m3body">%s<div class="mbtns2 m3btns">%s</div>%s</div>%s</div>' % (
         " has-art" if art else "", head, art, text, "".join(btns), vol, rooms)
@@ -1822,7 +1841,7 @@ def m3_volume_card(ctx, cfg, eid):
     vol = m3_volume_row(ctx, eid, a) if on else ""
     return ('<div class="card tile m3vol%s"><div class="trow">%s<div class="tbody"><span class="txt">'
             '<span class="nm">%s</span><span class="sec">%s</span></span></div></div>%s</div>') % (
-        " on" if on else "", icon, E(cfg.get("name") or ctx.name(eid)), E(sub or ""), vol)
+        " on" if on else "", icon, E(ctx.name(eid, cfg.get("name"))), E(sub or ""), vol)
 
 
 CARDS = {
